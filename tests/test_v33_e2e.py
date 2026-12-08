@@ -104,7 +104,7 @@ def test_v33_e2e_sample_paper_vault(tmp_path, monkeypatch, capsys):
     doc_rc = run(monkeypatch, dst, "doctor", "--json")
     assert doc_rc in (0, 1)
     doc_payload = json.loads(capsys.readouterr().out)
-    assert len(doc_payload["findings"]) == 11
+    assert len(doc_payload["findings"]) == 12
     assert any(f["check"] == "vault_valid" and f["status"] == "ok" for f in doc_payload["findings"])
 
     assert run(monkeypatch, dst, "report") == 0

@@ -221,6 +221,7 @@ class CardSummary:
     eval_results: Optional[dict] = None
     content_tampered: bool = False
     token_usage: Optional[tokens.CardTokenUsage] = None
+    approved_by: Optional[str] = None  # an approved card's: "human" or "agent:<reviewer>"
 
 
 @dataclass
@@ -445,6 +446,7 @@ def get_status(vault_root: Path) -> StatusResult:
                     estimate=open_estimates.get(card["id"]),
                     eval_results=eval_results, content_tampered=tampered,
                     token_usage=token_summary.cards.get(card["id"]) if token_summary is not None else None,
+                    approved_by=approved_by_of(meta) if color == canvas.APPROVED else None,
                 ))
             groups.append(StatusGroup(color=color, label=STATE_NAMES[color], cards=summaries))
         from . import critical  # critical reaches back into this module

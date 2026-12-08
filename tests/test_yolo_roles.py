@@ -325,3 +325,78 @@ def test_review_needs_exactly_one_decision(yolo_card, monkeypatch):
         review(monkeypatch, yolo_card, "a", "r1")
     with pytest.raises(SystemExit):
         review(monkeypatch, yolo_card, "a", "r1", "--approve", "--reject")
+
+
+# --- what the human sees: status, report, doctor, undo -----------------------------------------
+
+def test_status_singles_out_agent_approvals(yolo_card, monkeypatch, capsys, tmp_path):
+    v = yolo_card
+    review(monkeypatch, v, "a", "r1", "--approve")
+    run(monkeypatch, v, "assign", "b", "--worker", "b2")
+    run(monkeypatch, v, "propose", "b", "--file", draft(tmp_path))
+    run(monkeypatch, v, "approve", "b")
+    capsys.readouterr()
+    assert run(monkeypatch, v, "status") == 0
+    out = capsys.readouterr().out
+    assert "Approved (2, 1 by agents)" in out
+    line_a = next(line for line in out.splitlines() if line.startswith("  - a "))
+    line_b = next(line for line in out.splitlines() if line.startswith("  - b "))
+    assert "approved by agent:r1" in line_a
+    assert "approved by" not in line_b
+
+    groups = {g.label: g for g in operations.get_status(v).groups}
+    assert {c.id: c.approved_by for c in groups["Approved"].cards} == {"a": "agent:r1", "b": "human"}
+    assert all(c.approved_by is None for g in groups.values() if g.label != "Approved" for c in g.cards)
+
+
+def test_status_without_agent_approvals_is_unchanged(initialized_vault, monkeypatch, capsys, tmp_path):
+    proposed_card(monkeypatch, initialized_vault, tmp_path)
+    run(monkeypatch, initialized_vault, "approve", "a")
+    capsys.readouterr()
+    run(monkeypatch, initialized_vault, "status")
+    out = capsys.readouterr().out
+    assert "Approved (1)" in out and "by agents" not in out and "approved by" not in out
+
+
+def test_report_shows_who_approved(yolo_card, monkeypatch, tmp_path):
+    v = yolo_card
+    review(monkeypatch, v, "a", "r1", "--approve")
+    assert run(monkeypatch, v, "report", "--output", "REPORT.md") == 0
+    text = (v / "REPORT.md").read_text(encoding="utf-8")
+    assert "| Card | Estimated | Actual | Error | Ratio | Within p80 | Approved by |" in text
+    assert "### By Approver" in text
+    approver = text.split("### By Approver")[1].split("##")[0]
+    assert "| agent:r1 | 1 |" in approver
+
+
+def test_report_without_agent_approvals_has_no_approver_table(initialized_vault, monkeypatch, tmp_path):
+    proposed_card(monkeypatch, initialized_vault, tmp_path)
+    run(monkeypatch, initialized_vault, "approve", "a")
+    assert run(monkeypatch, initialized_vault, "report", "--output", "REPORT.md") == 0
+    text = (initialized_vault / "REPORT.md").read_text(encoding="utf-8")
+    assert "### By Approver" not in text
+    assert "| a |" in text and "| human |" in text  # the accuracy table still says who approved
+
+
+def test_doctor_flags_an_agent_approval_missing_from_the_log(yolo_card, monkeypatch):
+    from histos import doctor
+
+    v = yolo_card
+    review(monkeypatch, v, "a", "r1", "--approve")
+    finding = next(f for f in doctor.diagnose(v).findings if f.check == "agent_approvals")
+    assert finding.status == "ok"
+    path = v / "content" / "a.md"
+    meta, body = frontmatter.read(path)
+    meta["approved_by"] = "agent:someone-else"
+    frontmatter.write(path, meta, body)
+    finding = next(f for f in doctor.diagnose(v).findings if f.check == "agent_approvals")
+    assert finding.status == "warn" and "a" in finding.message
+
+
+@pytest.mark.parametrize("extra", [["--approve"], ["--reject", "--feedback", "no"]])
+def test_undo_never_reverts_a_yolo_decision(yolo_card, monkeypatch, extra):
+    v = yolo_card
+    assert review(monkeypatch, v, "a", "r1", *extra) == 0
+    before = snapshot(v)
+    assert run(monkeypatch, v, "undo") == 1
+    assert snapshot(v) == before

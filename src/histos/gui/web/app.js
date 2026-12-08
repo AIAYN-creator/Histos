@@ -157,6 +157,9 @@ ready(function () {
     if (card.worker) {
       container.appendChild(makeBadge("worker: " + card.worker, "badge-worker"));
     }
+    if (card.approved_by && card.approved_by.indexOf("agent:") === 0) {
+      container.appendChild(makeBadge("approved by " + card.approved_by, "badge-agent-approved"));
+    }
     if (card.content_tampered) {
       container.appendChild(makeBadge("Edited outside Histos", "badge-tampered"));
     }

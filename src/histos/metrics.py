@@ -22,6 +22,7 @@ class CardAccuracy:
     error_hours: float | None
     ratio: float | None
     within_p80: bool | None
+    approved_by: str = "human"
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,13 @@ class ProjectMetrics:
     pert_critical_sd: float | None
     tokens: tokens.ProjectTokenSummary | None = None
     by_executor: list[GroupStats] = field(default_factory=list)
+    by_approver: list[GroupStats] = field(default_factory=list)
+
+
+def _approved_by(meta: dict) -> str:
+    """Who approved a card; cards from before v4.0 have no approved_by and were the human's."""
+    value = meta.get("approved_by")
+    return value if isinstance(value, str) and value else "human"
 
 
 def _as_float(value) -> float | None:
@@ -276,7 +284,8 @@ def compute(
             if cid not in init_set and err > 0:
                 slipped.append(cid)
         accuracy_cards.append(CardAccuracy(card=cid, estimated_hours=est_h, actual_hours=act_h,
-                                           error_hours=err, ratio=ratio, within_p80=within_p80))
+                                           error_hours=err, ratio=ratio, within_p80=within_p80,
+                                           approved_by=_approved_by(meta)))
 
     accuracy = AccuracySummary(
         compared=len(abs_errors),
@@ -306,6 +315,8 @@ def compute(
         if has_executors
         else []
     )
+
+    by_approver = _group_stats(approved, cards_meta, rejections, attempts, _approved_by)
 
     dep_counts = _dependency_counts(data, cards_meta)
     types_by_card = estimates.card_types([c["id"] for c in all_cards])
@@ -349,6 +360,7 @@ def compute(
         by_tier=by_tier,
         by_model=by_model,
         by_executor=by_executor,
+        by_approver=by_approver,
         drift=drift,
         pert_open=pert_open,
         pert_critical_expected=cp_expected,
