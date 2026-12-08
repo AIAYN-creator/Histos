@@ -714,6 +714,91 @@ def _reject_core(vault_root: Path, card_id: str, feedback: Optional[str], reject
     return RejectResult(card_id=card_id)
 
 
+# Events in which an identity worked on a card: whoever appears in them can't review it.
+_WORK_EVENTS = ("assigned", "implementation_started", "implementation_done", "proposed", "proposal_refused",
+                "classified", "model_proposed", "model_approved", "described")
+
+
+def hands_on(vault_root: Path, card_id: str, meta: dict, session: "yolo.YoloSession | None") -> set[str]:
+    """Every identity that built or handled the card since it last entered the Backlog: its
+    worker and proposed_by, the workers of its work events (and whoever a --takeover replaced),
+    and the builders the yolo session recorded for it. None of them may review the card."""
+    ids: set[str] = set()
+    for key in (WORKER_KEY, PROPOSED_BY_KEY):
+        if isinstance(meta.get(key), str) and meta[key]:
+            ids.add(meta[key])
+    for record in reversed(events.read(vault_root)):
+        if record.get("card") == card_id and record.get("event") in _WORK_EVENTS:
+            if record.get("worker"):
+                ids.add(record["worker"])
+            previous = (record.get("data") or {}).get("previous_worker")
+            if previous:
+                ids.add(previous)
+        if any(t.get("card") == card_id and t.get("to") == STATE_NAMES[canvas.BACKLOG]
+               for t in record.get("transitions") or []):
+            break  # the cycle before this one was someone else's
+    if session is not None:
+        ids |= session.builders_of(card_id)
+    return ids
+
+
+YOLO_APPROVE = "approve"
+YOLO_REJECT = "reject"
+
+
+@locked("yolo-review", actor="agent")
+def yolo_review(vault_root: Path, card_id: str, reviewer_id: str, decision: str,
+                feedback: Optional[str] = None) -> "ApproveResult | RejectResult":
+    """(Agent, yolo only) a reviewer approves or rejects a card it didn't build. Every check
+    runs before anything is written, and there is no way around them (dec-yolo-trust)."""
+    session = yolo.active_session(vault_root)
+    if session is None:
+        raise canvas.HistosError(
+            "no yolo session is running -- only the human starts one; outside yolo, approve and reject are the human's"
+        )
+    reviewer_id = (reviewer_id or "").strip()
+    if not reviewer_id:
+        raise canvas.HistosError("say who reviews: --reviewer <id>")
+    role = session.role_of(reviewer_id)
+    if role != "reviewer":
+        what = f"is the session's {role}" if role else "isn't one of the session's identities"
+        raise canvas.HistosError(f"'{reviewer_id}' {what} -- only a reviewer the human declared can decide")
+    if decision not in (YOLO_APPROVE, YOLO_REJECT):
+        raise canvas.HistosError(f"unknown decision {decision!r}: approve or reject")
+
+    data = _load_valid(vault_root)
+    card = canvas.find_card(data, card_id)
+    if card is None:
+        raise canvas.HistosError(f"card '{card_id}' doesn't exist")
+    if card["color"] != canvas.PENDING_REVIEW:
+        raise canvas.HistosError(
+            f"'{card_id}' doesn't have a pending proposal (current state: {STATE_NAMES[card['color']]})"
+        )
+    md_path = canvas.card_file_path(vault_root, card)
+    meta = frontmatter.read(md_path)[0] if md_path.exists() else {}
+    builders = hands_on(vault_root, card_id, meta, session)
+    if reviewer_id in builders:
+        raise canvas.HistosError(
+            f"'{reviewer_id}' worked on '{card_id}' (hands on it: {', '.join(sorted(builders))}) "
+            "-- a reviewer never decides on a card it built"
+        )
+    last = meta.get(EVAL_RESULTS_KEY)
+    if not isinstance(last, dict) or last.get("passed") is not True:
+        raise canvas.HistosError(f"'{card_id}' has no passing evals on record -- an agent only decides on proposals that passed them")
+    from . import checks  # checks reaches back into this module
+
+    untouched = checks.content_untouched(checks.CheckInput("", {}, vault_root, data, {}))
+    if not untouched.passed:
+        raise canvas.HistosError(f"content/ was changed behind histos ({untouched.detail}) -- the human has to look first")
+    if decision == YOLO_REJECT and not (feedback or "").strip():
+        raise canvas.HistosError("a yolo rejection needs --feedback: the builder works from it")
+
+    by = AGENT_PREFIX + reviewer_id
+    if decision == YOLO_APPROVE:
+        return _approve_core(vault_root, card_id, by)
+    return _reject_core(vault_root, card_id, feedback.strip(), by)
+
+
 IMPLIED_DEPENDENCIES_KEY = "implied_dependencies"
 
 

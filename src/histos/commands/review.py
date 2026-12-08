@@ -238,6 +238,22 @@ def cmd_reject(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_yolo(args: argparse.Namespace) -> int:
+    """`histos yolo review`: an agent reviewer's decision inside a yolo session."""
+    vault_root = _vault_root()
+    decision = operations.YOLO_APPROVE if args.approve else operations.YOLO_REJECT
+    try:
+        result = operations.yolo_review(vault_root, args.id, args.reviewer, decision, feedback=args.feedback)
+    except canvas.HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if decision == operations.YOLO_APPROVE:
+        print(f"'{result.card_id}' -> Approved (approved_by: agent:{args.reviewer.strip()})")
+    else:
+        print(f"'{result.card_id}' -> Backlog (rejected by agent:{args.reviewer.strip()}, feedback recorded)")
+    return 0
+
+
 def cmd_notify(args: argparse.Namespace) -> int:
     """Controls or shows desktop notification muting."""
     if getattr(args, "off", False):

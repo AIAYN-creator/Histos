@@ -177,3 +177,151 @@ def test_frontmatter_schema_checks_approved_by(initialized_vault, monkeypatch, v
     frontmatter.write(path, meta, body)
     errors = validation.validate_frontmatter(v, canvas.load(v))
     assert (errors == []) is ok
+
+
+# --- agent review: the hard builder != reviewer block -----------------------------------------
+
+def snapshot(vault):
+    """Everything a refused review must leave byte for byte as it was."""
+    files = [vault / "project.canvas", vault / ".histos" / "events.jsonl"]
+    files += sorted((vault / "content").glob("*.md")) + sorted((vault / "proposals").glob("*.md"))
+    return {str(f): f.read_bytes() for f in files if f.exists()}
+
+
+def review(monkeypatch, vault, card_id, reviewer, *extra):
+    return run(monkeypatch, vault, "yolo", "review", card_id, "--reviewer", reviewer, *extra)
+
+
+@pytest.fixture
+def yolo_card(initialized_vault, monkeypatch, tmp_path):
+    """A running yolo session and card 'a' proposed by builder b1, with 'b' depending on it."""
+    v = initialized_vault
+    write_state(v, cards={"a": {"builders": ["b1"]}})
+    run(monkeypatch, v, "add-card", "a", "--title", "A")
+    run(monkeypatch, v, "add-card", "b", "--title", "B", "--depends-on", "a", "--authorized")
+    proposed_card(monkeypatch, v, tmp_path, worker="b1")
+    return v
+
+
+def test_a_reviewer_approves_a_card_it_did_not_build(yolo_card, monkeypatch):
+    v = yolo_card
+    assert review(monkeypatch, v, "a", "r1", "--approve") == 0
+    data = canvas.load(v)
+    assert canvas.find_card(data, "a")["color"] == canvas.APPROVED
+    assert canvas.find_card(data, "b")["color"] == canvas.BACKLOG  # dependents unblock as with approve
+    assert meta_of(v, "a")["approved_by"] == "agent:r1"
+    approved = log(v)[-1]
+    assert approved["event"] == "approved" and approved["actor"] == "agent"
+    assert approved["data"]["approved_by"] == "agent:r1"
+
+
+def test_a_reviewer_rejects_with_feedback(yolo_card, monkeypatch):
+    v = yolo_card
+    assert review(monkeypatch, v, "a", "r1", "--reject", "--feedback", "tests missing") == 0
+    assert canvas.find_card(canvas.load(v), "a")["color"] == canvas.BACKLOG
+    rejected = log(v)[-1]
+    assert rejected["actor"] == "agent"
+    assert rejected["data"] == {"feedback": "tests missing", "rejected_by": "agent:r1"}
+
+
+def test_human_approve_still_works_during_a_session(yolo_card, monkeypatch):
+    assert run(monkeypatch, yolo_card, "approve", "a") == 0
+    assert meta_of(yolo_card, "a")["approved_by"] == "human"
+
+
+@pytest.mark.parametrize("reviewer, extra, why", [
+    ("b1", ["--approve"], "is the session's builder"),   # the builder itself: not a reviewer
+    ("o1", ["--approve"], "is the session's orchestrator"),
+    ("b2", ["--approve"], "is the session's builder"),
+    ("stranger", ["--approve"], "isn't one of the session's identities"),
+    ("  ", ["--approve"], "say who reviews"),
+    ("r1", ["--reject"], "needs --feedback"),
+    ("r1", ["--reject", "--feedback", "   "], "needs --feedback"),
+])
+def test_refused_reviews_write_nothing(yolo_card, monkeypatch, capsys, reviewer, extra, why):
+    before = snapshot(yolo_card)
+    assert review(monkeypatch, yolo_card, "a", reviewer, *extra) == 1
+    assert why in capsys.readouterr().err
+    assert snapshot(yolo_card) == before
+
+
+def test_no_session_no_agent_review(yolo_card, monkeypatch, capsys):
+    yolo.state_path(yolo_card).unlink()
+    before = snapshot(yolo_card)
+    assert review(monkeypatch, yolo_card, "a", "r1", "--approve") == 1
+    assert "no yolo session is running" in capsys.readouterr().err
+    assert snapshot(yolo_card) == before
+
+
+@pytest.mark.parametrize("status", ["stopped", "finished"])
+def test_a_stopped_session_allows_no_agent_review(yolo_card, monkeypatch, status):
+    write_state(yolo_card, status=status, cards={"a": {"builders": ["b1"]}})
+    assert review(monkeypatch, yolo_card, "a", "r1", "--approve") == 1
+    assert canvas.find_card(canvas.load(yolo_card), "a")["color"] == canvas.PENDING_REVIEW
+
+
+def test_a_builder_replaced_by_takeover_still_cannot_review(initialized_vault, monkeypatch, tmp_path):
+    """b2 built first, b1 took over: b2 is still hands-on, even if it becomes a reviewer later."""
+    v = initialized_vault
+    write_state(v, roles={"orchestrator": ["o1"], "builder": ["b1"], "reviewer": ["r1", "b2"]})
+    run(monkeypatch, v, "add-card", "a", "--title", "A")
+    run(monkeypatch, v, "assign", "a", "--worker", "b2")
+    run(monkeypatch, v, "assign", "a", "--worker", "b1", "--takeover")
+    run(monkeypatch, v, "propose", "a", "--file", draft(tmp_path))
+    assert review(monkeypatch, v, "a", "b2", "--approve") == 1
+    assert review(monkeypatch, v, "a", "r1", "--approve") == 0
+
+
+def test_builders_recorded_by_the_session_cannot_review(initialized_vault, monkeypatch, tmp_path):
+    """The session remembers a builder from before a resume, even with no event naming it."""
+    v = initialized_vault
+    write_state(v, roles={"orchestrator": [], "builder": ["b1"], "reviewer": ["r1", "r2"]},
+                cards={"a": {"builders": ["r2"]}})
+    proposed_card(monkeypatch, v, tmp_path, worker="b1")
+    assert review(monkeypatch, v, "a", "r2", "--approve") == 1
+
+
+def test_an_earlier_rejected_cycle_does_not_bar_a_reviewer(initialized_vault, monkeypatch, tmp_path):
+    """Only who worked on the card since it last went back to the Backlog is hands-on."""
+    v = initialized_vault
+    write_state(v, roles={"orchestrator": [], "builder": ["b1"], "reviewer": ["r1"]})
+    run(monkeypatch, v, "add-card", "a", "--title", "A")
+    run(monkeypatch, v, "assign", "a", "--worker", "sub-old")
+    run(monkeypatch, v, "propose", "a", "--file", draft(tmp_path))
+    run(monkeypatch, v, "reject", "a", "--feedback", "redo")
+    proposed_card(monkeypatch, v, tmp_path, worker="b1")
+    from histos import operations as ops
+    assert "sub-old" not in ops.hands_on(v, "a", meta_of(v, "a"), yolo.active_session(v))
+    assert review(monkeypatch, v, "a", "r1", "--approve") == 0
+
+
+def test_no_passing_evals_no_agent_review(yolo_card, monkeypatch, capsys):
+    path = yolo_card / "content" / "a.md"
+    meta, body = frontmatter.read(path)
+    del meta["eval_results"]
+    frontmatter.write(path, meta, body)
+    assert review(monkeypatch, yolo_card, "a", "r1", "--approve") == 1
+    assert "no passing evals" in capsys.readouterr().err
+
+
+def test_content_changed_behind_histos_blocks_agent_review(yolo_card, monkeypatch, capsys):
+    path = yolo_card / "content" / "b.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\nhand edit\n", encoding="utf-8")
+    assert review(monkeypatch, yolo_card, "a", "r1", "--approve") == 1
+    assert "changed behind histos" in capsys.readouterr().err
+    assert canvas.find_card(canvas.load(yolo_card), "a")["color"] == canvas.PENDING_REVIEW
+
+
+def test_a_card_without_a_pending_proposal_cannot_be_reviewed(initialized_vault, monkeypatch):
+    v = initialized_vault
+    write_state(v)
+    run(monkeypatch, v, "add-card", "a", "--title", "A")
+    assert review(monkeypatch, v, "a", "r1", "--approve") == 1
+    assert review(monkeypatch, v, "zz", "r1", "--approve") == 1
+
+
+def test_review_needs_exactly_one_decision(yolo_card, monkeypatch):
+    with pytest.raises(SystemExit):
+        review(monkeypatch, yolo_card, "a", "r1")
+    with pytest.raises(SystemExit):
+        review(monkeypatch, yolo_card, "a", "r1", "--approve", "--reject")

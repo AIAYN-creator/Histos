@@ -30,6 +30,7 @@ from .commands.review import (
     cmd_propose,
     cmd_reject,
     cmd_retry,
+    cmd_yolo,
 )
 from .commands.plans import cmd_plan
 from .commands.routing import cmd_classify, cmd_context, cmd_guide, cmd_implement, cmd_model
@@ -260,6 +261,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", default="archive.canvas", help="target canvas file inside the vault (default: archive.canvas)")
     p.add_argument("--dry-run", action="store_true", help="preview cards that would be archived without writing")
     p.set_defaults(func=cmd_archive)
+
+    p = sub.add_parser(
+        "yolo",
+        help="yolo mode: unattended work, started only by the human (v4.0)",
+    )
+    yolo_sub = p.add_subparsers(dest="yolo_action", required=True)
+    g = yolo_sub.add_parser(
+        "review",
+        help="(agent reviewer, yolo only) approve or reject a card you didn't build; refused otherwise, with no bypass",
+    )
+    g.add_argument("id")
+    g.add_argument("--reviewer", required=True, help="your reviewer identity, as the human declared it at yolo start")
+    decision = g.add_mutually_exclusive_group(required=True)
+    decision.add_argument("--approve", action="store_true")
+    decision.add_argument("--reject", action="store_true")
+    g.add_argument("--feedback", default=None, help="required with --reject: what the builder has to change")
+    p.set_defaults(func=cmd_yolo)
 
     p = sub.add_parser(
         "undo",
