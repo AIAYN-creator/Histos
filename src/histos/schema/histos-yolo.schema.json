@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AIAYN-creator/Histos/schema/histos-yolo.schema.json",
+  "title": "Histos yolo session state",
+  "description": "The state of a yolo session, .histos/yolo.json. Written only by histos commands inside the vault lock; agents never edit it. See docs/canvas-schema.md.",
+  "type": "object",
+  "required": ["version", "session_id", "status", "started_at", "started_by", "roles"],
+  "additionalProperties": true,
+  "$defs": {
+    "identity": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+    "identities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/identity" },
+      "uniqueItems": true
+    }
+  },
+  "properties": {
+    "version": { "const": 1, "description": "Format version." },
+    "session_id": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["running", "stopped", "finished"] },
+    "stop_reason": {
+      "enum": [null, "budget", "human", "backlog_empty", "branch_guard", "no_token_source"]
+    },
+    "started_at": { "type": "string", "minLength": 1 },
+    "started_by": { "const": "human", "description": "Only a human starts a yolo session." },
+    "resumed_at": { "type": "array", "items": { "type": "string" } },
+    "updated_at": { "type": "string" },
+    "repo": { "type": "string" },
+    "branch": { "type": "string", "minLength": 1, "not": { "enum": ["main", "master"] } },
+    "base_commit": { "type": "string" },
+    "roles": {
+      "type": "object",
+      "description": "The identities the human declared when starting the session. One identity, one role.",
+      "required": ["orchestrator", "builder", "reviewer"],
+      "additionalProperties": false,
+      "properties": {
+        "orchestrator": { "$ref": "#/$defs/identities" },
+        "builder": { "$ref": "#/$defs/identities", "minItems": 1 },
+        "reviewer": { "$ref": "#/$defs/identities", "minItems": 1 }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fast": { "type": "string", "minLength": 1 },
+        "exec": { "type": "string", "minLength": 1 },
+        "reasoning": { "type": "string", "minLength": 1 }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tokens": { "type": "integer", "minimum": 1 },
+        "usd": { "type": "number", "exclusiveMinimum": 0 },
+        "reserve_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "cards": {
+      "type": "object",
+      "description": "Per card touched in the session.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "builders": { "$ref": "#/$defs/identities" },
+          "attempts": { "type": "integer", "minimum": 0 },
+          "rejections": { "type": "integer", "minimum": 0 },
+          "branch": { "type": ["string", "null"] },
+          "commit": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "parked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["card", "reason"],
+        "properties": {
+          "card": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}
