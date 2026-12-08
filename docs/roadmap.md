@@ -8,18 +8,18 @@ What's coming, what shipped, and the ideas and questions behind it. Every releas
 
 Unattended work from backlog to merged-ready branch. It's a major version because it changes the trust model: for the first time someone other than the human approves.
 
-- **Only a human starts it**, typing `histos yolo start` in a terminal, with the same protections as `approve`. It stays on until the backlog is empty, with no card or round limits.
-- **Three roles:**
-  - an orchestrator picks and approves a model for each backlog card and assigns it;
-  - a builder writes the proposal;
-  - a reviewer approves or rejects it on its own judgment.
-
-  Histos refuses to let the reviewer be the agent that built the card. Approvals are marked as an agent's (`approved_by: agent:…`).
-- **Never on `main`:** approved work is committed and pushed to a parallel `yolo` branch of the project's code repository. If the human doesn't like it, they don't merge it.
+- **Only a human starts it**, typing `histos yolo start` (or `histos yolo resume`) in a terminal, with the same protections as `approve`. No agent can start, resume or authorize a yolo session. Outside an active session the v3 rules are unchanged: no agent runs `approve`, `reject`, `retry`, `accept-edit`, `guide approve/reject` or `plan approve/reject`. It stays on until the backlog is empty, with no card or round limits.
+- **Three roles**, each with its own identity:
+  - an orchestrator assigns eligible backlog cards, runs `classify` and picks models within the configuration the human authorized when starting yolo; it never writes proposals nor approves or rejects;
+  - a builder writes the code or content and runs `histos propose` once the deterministic evals pass; it can never approve or reject;
+  - a reviewer judges each proposal on its own (`histos diff` plus the code and tests on the `yolo` branch) and approves or rejects it with feedback.
+- **The builder never reviews its own card**, enforced in code with no `--force` and no bypass. An agent's approval or rejection needs an active yolo session on disk started by the human, a declared reviewer identity, a reviewer different from the card's builder and from any orchestrator that acted on it, and passing evals with `content/` untouched. Otherwise Histos fails with an error.
+- **Every approval says who made it:** `approved_by: human` or `approved_by: agent:<reviewer-id>` in the card's frontmatter and in the `approved`/`rejected` events (cards approved before v4.0 count as human). `status` and `report` single out the cards an agent approved, so the human sees what yolo closed before merging, and `histos undo` keeps refusing to revert any decision, yolo's included.
+- **Never on `main`:** approved work is committed and pushed to a parallel `yolo` branch of the project's code repository (configurable, but never `main` or `master`). Before every cycle, commit or push Histos checks the current branch and aborts if it's `main`, `master` or not the session's branch. Yolo never merges nor opens a pull request: if the human doesn't like it, they don't merge it.
 - **A token budget** is the stop condition, so a finished project never comes with an empty quota. It's measured by v3.4's token accounting.
 - **Iteration is the point:** failing evals don't stop the loop. Only a card that can never pass gets parked for the human, and the loop moves on to the others.
 - **Resumable** after a dropped connection or a dead battery: the yolo state lives on disk, `histos yolo resume` picks up where it stopped, and cards left In progress are recovered with `--takeover`.
-- **Off limits:** yolo never touches `PROJECT.md`, `ARCHITECTURE.md`, `histos.config.yaml` or `evals/`.
+- **Off limits:** no yolo role touches `PROJECT.md` or `ARCHITECTURE.md` (a card that needs a guide change is parked for the human), `histos.config.yaml`, `evals/`, `.histos/` outside Histos's own commands (`events.jsonl` stays append-only), or the plan and its dependencies beyond what the human approved.
 
 ## Future directions
 
