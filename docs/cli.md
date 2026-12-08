@@ -37,6 +37,13 @@ histos guide propose PROJECT.md --file new.md           # proposes a change to P
 histos diff cap1                                        # evals passed + diff against the pending proposal
 histos validate                                         # canvas, frontmatter, config, evals and the event log
 histos doctor [--json]                                  # read-only vault health check and exact fix commands
+histos yolo review cap1 --reviewer r1 --approve         # (v4.0, yolo only) an agent reviewer's decision on a card
+histos yolo review cap1 --reviewer r1 --reject --feedback "..."
+                                                        # it didn't build: refused, with no bypass, outside a
+                                                        # running yolo session, for an identity the human didn't
+                                                        # declare as reviewer, for any identity that worked on the
+                                                        # card, without passing evals, with content/ changed by
+                                                        # hand, or for a rejection without feedback
 ```
 
 ## The human's commands

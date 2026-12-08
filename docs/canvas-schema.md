@@ -97,6 +97,9 @@ Whatever Obsidian/JSON Canvas doesn't interpret natively lives as YAML frontmatt
 | `approved_model` | string | `model --approved --authorized` | the human's choice, which may differ from the proposed one. A `classify` that changes the tier clears both models |
 | `proposed_executor` | string | `model --executor`, `model --proposed-executor` | opt-in external executor identifier proposed for the card (only when `executors.enabled: true`) |
 | `approved_executor` | string | `model --executor`, `model --approved-executor --authorized` | the human-approved executor recorded on the card and used to group estimates/metrics. A tier-changing `classify` clears both executors and emits `executor_cleared` |
+| `approved_by` | `human` \| `agent:<reviewer>` | `approve`, `yolo review --approve` | who approved the card. `agent:<reviewer>` only from a yolo session's reviewer (v4.0); an approved card without the field was approved by a human. `status` marks agent approvals, `report` adds who approved each card, and `doctor` warns when an agent approval isn't in the event log |
+| `proposed_by` | string | `propose` | the worker that wrote the pending proposal; cleared by `reject`. A yolo reviewer can never be it |
+| `yolo_role` | `orchestrator` \| `builder` \| `reviewer` | `propose` | `proposed_by`'s role in the yolo session it proposed in; cleared by `reject` |
 | `eval_results` | mapping | `propose` | the last evals run: `passed`, `attempt` (for the 3-attempt cap), `at`, and `checks` (each with `name`, `passed`, and `error`/`detail`) |
 | `content_hash` | 64 hex characters | `add-card`, `approve`, `accept-edit` | SHA-256 of the body as Histos last wrote it legitimately; the `content_untouched` eval compares against it |
 | `estimate` | mapping | `status`, `classify` | the card's estimate while it is open: `agent_hours` and `review_hours`, each `{median, p80, basis}` (hours, 2 decimals; `null` when there isn't enough history), plus `at`, the date. `p80` is "if it goes badly": 4 in 5 similar cards finished sooner. **`review_hours` is computed from the human's *active* review time** -- the calendar time a card waited, minus the stretches the human was away between `histos pause` and their next decision -- not from the calendar time. Only rewritten when the rounded numbers change |
@@ -297,7 +300,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `ts` | when, in UTC with milliseconds — durations are differences between events |
 | `event` | what happened (table below) |
 | `card` | the card, or `null` for vault-wide events |
-| `actor` | `human` for the human's commands (`approve`, `reject`, `retry`, `accept-edit`, `guide approve/reject`, `init`, `arrange`, `status`) and everything the desktop app does; `agent` for the rest |
+| `actor` | `human` for the human's commands (`approve`, `reject`, `retry`, `accept-edit`, `guide approve/reject`, `init`, `arrange`, `status`) and everything the desktop app does; `agent` for the rest, including a yolo reviewer's `yolo review` |
 | `worker` | the card's `worker` at that moment, if any — tells the parent's time from a subagent's |
 | `data` | what's specific to the event |
 | `transitions` | every card whose status the command changed — this one *or any other*: approving a card records the dependents it unblocked. On the command's last event |
@@ -315,7 +318,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `executor_proposed` / `executor_approved` / `executor_cleared` | `model`, `classify` | `executor` (plus `reason: "reclassified"` on tier change) |
 | `proposed` | `propose` that passed the evals | `attempt` (or `null` without evals), `words`, `lines` |
 | `proposal_refused` | `propose` that failed the evals | `attempt`, `failed` (eval names), `words`, `lines` |
-| `approved` / `rejected` | `approve` / `reject` | `words`, `lines` of the approved text / `feedback` |
+| `approved` / `rejected` | `approve` / `reject`, or `yolo review` | `approved_by` (`human` or `agent:<reviewer>`), `words`, `lines` of the approved text / `feedback`, `rejected_by` |
 | `retry` / `edit_accepted` | `retry` / `accept-edit` | — |
 | `guide_proposed` / `guide_approved` / `guide_rejected` | `guide ...` | `file`, plus `words`/`lines`, or `feedback` and `recorded_in` (where the decision went, or `null`) |
 | `plan_proposed` / `plan_approved` / `plan_rejected` | `plan ...` | `cards`, plus `feedback` and `recorded_in` on a rejection |
@@ -328,7 +331,7 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
 
 **Reliability:** a session's events are appended in one write with `fsync`. If the machine dies mid-line, the cut-off last line is ignored and `validate` warns about it; any other broken line is a `validate` error. If recording fails (a full disk), the command warns and still succeeds: the vault change already happened.
 
-**The rest of `.histos/`:** `vault.json` holds the vault's id (a UUID, so its history stays recognizable if the folder moves) `colors.json` each card's color as of the last recorded command (how changes made in Obsidian are noticed), and `critical-path.json` the arrows Histos painted (see "Edges" above). Outside the vault, `~/.histos/vaults.json` lists every vault that recorded an event, so later versions can learn from all your projects without asking where they are; set `HISTOS_HOME` to keep it somewhere else. Next to it, `~/.histos/pauses.jsonl` records `histos pause` (`{"event": "pause", "ts": ...}`) and the decision that ended it (`{"event": "resume", "ts": ..., "by": "approve"}`): one pause per person, for every vault, so review time can leave out the hours you were away.
+**The rest of `.histos/`:** `yolo.json` is the running yolo session's state (v4.0, [`histos-yolo.schema.json`](../src/histos/schema/histos-yolo.schema.json)): who started it (always `human`), its branch (never `main` or `master`), the identities the human declared for each role (`orchestrator`, `builder`, `reviewer`; one identity, one role) and, per card, the builders that worked on it. Only Histos commands write it. `vault.json` holds the vault's id (a UUID, so its history stays recognizable if the folder moves) `colors.json` each card's color as of the last recorded command (how changes made in Obsidian are noticed), and `critical-path.json` the arrows Histos painted (see "Edges" above). Outside the vault, `~/.histos/vaults.json` lists every vault that recorded an event, so later versions can learn from all your projects without asking where they are; set `HISTOS_HOME` to keep it somewhere else. Next to it, `~/.histos/pauses.jsonl` records `histos pause` (`{"event": "pause", "ts": ...}`) and the decision that ended it (`{"event": "resume", "ts": ..., "by": "approve"}`): one pause per person, for every vault, so review time can leave out the hours you were away.
 
 If you keep a vault in git, commit `.histos/` with it — it's the project's history.
 
