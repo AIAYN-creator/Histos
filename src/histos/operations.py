@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Optional
 
-from . import __version__, canvas, config, estimates, events, frontmatter, history, pauses, tokens, undo, validation
+from . import __version__, canvas, config, estimates, events, frontmatter, history, pauses, tokens, undo, validation, yolo
 from .fsutil import copy_file_atomic, write_text_atomic
 from .lock import locked
 
@@ -43,6 +43,14 @@ APPROVED_MODEL_KEY = "approved_model"
 APPROVED_EXECUTOR_KEY = "approved_executor"
 # Last evals run on a proposal for the card -- written by propose, see the frontmatter schema.
 EVAL_RESULTS_KEY = "eval_results"
+# Who decided on the card (v4.0 trust model): "human", or "agent:<reviewer>" in a yolo session.
+# An approved card without the field was approved by a human (every card before v4.0).
+APPROVED_BY_KEY = "approved_by"
+APPROVED_BY_HUMAN = "human"
+AGENT_PREFIX = "agent:"
+# Who wrote the pending proposal (the card's worker at propose time), and their yolo role if any.
+PROPOSED_BY_KEY = "proposed_by"
+YOLO_ROLE_KEY = "yolo_role"
 V3_CONFIG_TEMPLATE = "histos.config.yaml"
 V3_EVALS_TEMPLATES = ["evals/basics.yaml", "evals/examples.yaml"]
 # Only applies to the guide files (its evals' `only` names them), so unlike the two above it's
@@ -491,8 +499,39 @@ class ApproveResult:
     card_id: str
 
 
+def approved_by_of(meta: dict) -> str:
+    """Who approved a card: its approved_by, or "human" for cards from before v4.0."""
+    value = meta.get(APPROVED_BY_KEY)
+    return value if isinstance(value, str) and value else APPROVED_BY_HUMAN
+
+
+def record_proposer(vault_root: Path, card: dict) -> None:
+    """Called by propose: the card's worker becomes its proposed_by, with its yolo role when a
+    yolo session is running and the worker is one of its builders."""
+    md_path = canvas.card_file_path(vault_root, card)
+    if not md_path.exists():
+        return
+    meta, body = frontmatter.read(md_path)
+    worker = meta.get(WORKER_KEY)
+    if not worker:
+        return
+    meta[PROPOSED_BY_KEY] = worker
+    session = yolo.active_session(vault_root)
+    role = session.role_of(worker) if session is not None else None
+    if role is not None:
+        meta[YOLO_ROLE_KEY] = role
+    else:
+        meta.pop(YOLO_ROLE_KEY, None)
+    frontmatter.write(md_path, meta, body)
+
+
 @locked("approve")
 def approve(vault_root: Path, card_id: str) -> ApproveResult:
+    return _approve_core(vault_root, card_id, APPROVED_BY_HUMAN)
+
+
+def _approve_core(vault_root: Path, card_id: str, approved_by: str) -> ApproveResult:
+    """approve's work, inside a lock its caller holds: the human's approve, or yolo_review."""
     data = _load_valid(vault_root)
     card = canvas.find_card(data, card_id)
     if card is None:
@@ -513,6 +552,7 @@ def approve(vault_root: Path, card_id: str) -> ApproveResult:
         meta = dict(frontmatter.DEFAULT_META)
     body = proposal_path.read_text(encoding="utf-8")
     meta[frontmatter.CONTENT_HASH_KEY] = frontmatter.body_hash(body)
+    meta[APPROVED_BY_KEY] = approved_by
     actual = _actual_hours(vault_root, card_id)
     if actual is not None:
         meta[ACTUAL_KEY] = actual
@@ -525,7 +565,7 @@ def approve(vault_root: Path, card_id: str) -> ApproveResult:
     card["color"] = canvas.APPROVED
     canvas.recompute_blocked(data)
     canvas.save(vault_root, data)
-    events.emit("approved", card=card_id, **events.size_of(body))
+    events.emit("approved", card=card_id, approved_by=approved_by, **events.size_of(body))
     return ApproveResult(card_id=card_id)
 
 
@@ -638,6 +678,11 @@ class RejectResult:
 
 @locked("reject")
 def reject(vault_root: Path, card_id: str, feedback: Optional[str] = None) -> RejectResult:
+    return _reject_core(vault_root, card_id, feedback, APPROVED_BY_HUMAN)
+
+
+def _reject_core(vault_root: Path, card_id: str, feedback: Optional[str], rejected_by: str) -> RejectResult:
+    """reject's work, inside a lock its caller holds: the human's reject, or yolo_review."""
     data = _load_valid(vault_root)
     card = canvas.find_card(data, card_id)
     if card is None:
@@ -651,15 +696,17 @@ def reject(vault_root: Path, card_id: str, feedback: Optional[str] = None) -> Re
     if proposal_path.exists():
         proposal_path.unlink()
 
-    events.emit("rejected", card=card_id, feedback=feedback)  # before the worker is cleared below
+    events.emit("rejected", card=card_id, feedback=feedback, rejected_by=rejected_by)  # before the worker is cleared below
     card["color"] = canvas.BACKLOG
     md_path = canvas.card_file_path(vault_root, card)
     if md_path.exists():
         meta, body = frontmatter.read(md_path)
-        if feedback or WORKER_KEY in meta:
+        if feedback or any(k in meta for k in (WORKER_KEY, PROPOSED_BY_KEY, YOLO_ROLE_KEY)):
             if feedback:
                 meta["status_note"] = feedback
             meta.pop(WORKER_KEY, None)  # back in the backlog: anyone can take it next
+            meta.pop(PROPOSED_BY_KEY, None)  # no pending proposal any more
+            meta.pop(YOLO_ROLE_KEY, None)
             frontmatter.write(md_path, meta, body)
 
     canvas.recompute_blocked(data)

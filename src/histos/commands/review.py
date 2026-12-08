@@ -104,6 +104,11 @@ def cmd_propose(args: argparse.Namespace) -> int:
     if not passed:
         return 1
 
+    try:
+        operations.record_proposer(vault_root, card)
+    except canvas.HistosError as e:  # a broken yolo state: say so rather than guess the role
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     proposal_path = operations._proposal_path(vault_root, args.id)
     proposal_path.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(proposal_path, draft)
