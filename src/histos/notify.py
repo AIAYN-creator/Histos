@@ -20,6 +20,7 @@ from . import config, events, fsutil, lock
 
 FILENAME = "notify.json"
 TIMEOUT_SECONDS = 3.0
+LOGO_FILENAME = "histos-mark.png"
 
 RUNNER = subprocess.run
 SUPPRESS_IN_TESTS = True
@@ -102,15 +103,28 @@ def _dispatch_os(title: str, message: str) -> bool:
         return False
 
 
+def logo_path() -> Path | None:
+    """The Histos mark shown in the notification, if the package ships it."""
+    p = Path(__file__).resolve().parent / "assets" / LOGO_FILENAME
+    return p if p.is_file() else None
+
+
 def _dispatch_windows(title: str, message: str) -> bool:
+    # ToastGeneric (not the legacy ToastText02) so the Histos mark can sit beside the text as
+    # appLogoOverride. Title, message and logo path are passed as arguments and XML-escaped in
+    # PowerShell: never spliced into the script.
     ps_script = (
-        "& { param($t, $m) try { "
+        "& { param($t, $m, $logo) try { "
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; "
-        "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
-        "$texts = $template.GetElementsByTagName('text'); "
-        "$texts.Item(0).AppendChild($template.CreateTextNode($t)) | Out-Null; "
-        "$texts.Item(1).AppendChild($template.CreateTextNode($m)) | Out-Null; "
-        "$toast = [Windows.UI.Notifications.ToastNotification]::new($template); "
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; "
+        "$e = [System.Security.SecurityElement]; "
+        "$img = ''; "
+        "if ($logo) { $img = '<image placement=''appLogoOverride'' src=''' + $e::Escape(([System.Uri]$logo).AbsoluteUri) + '''/>' }; "
+        "$xml = '<toast><visual><binding template=''ToastGeneric''>' + $img + "
+        "'<text>' + $e::Escape($t) + '</text><text>' + $e::Escape($m) + '</text></binding></visual></toast>'; "
+        "$doc = [Windows.Data.Xml.Dom.XmlDocument]::new(); "
+        "$doc.LoadXml($xml); "
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($doc); "
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Histos').Show($toast) "
         "} catch { try { "
         "Add-Type -AssemblyName System.Windows.Forms; "
@@ -133,6 +147,7 @@ def _dispatch_windows(title: str, message: str) -> bool:
         ps_script,
         title,
         message,
+        str(logo_path() or ""),
     ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     res = RUNNER(cmd, timeout=TIMEOUT_SECONDS, creationflags=creationflags, capture_output=True)
@@ -155,6 +170,7 @@ def _dispatch_macos(title: str, message: str) -> bool:
 def _dispatch_linux(title: str, message: str) -> bool:
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return False
-    cmd = ["notify-send", title, message]
+    logo = logo_path()
+    cmd = ["notify-send", *(["-i", str(logo)] if logo else []), title, message]
     res = RUNNER(cmd, timeout=TIMEOUT_SECONDS, capture_output=True)
     return res.returncode == 0
