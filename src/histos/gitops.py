@@ -16,7 +16,7 @@ from pathlib import Path
 from .errors import HistosError
 
 ALLOWED = frozenset({"rev-parse", "status", "switch", "branch", "merge", "commit", "push", "log", "add",
-                     "merge-base"})
+                     "merge-base", "diff"})
 PROTECTED = frozenset({"main", "master"})
 CARD_SUFFIX = "-cards/"  # yolo-cards/<card>: git can't hold both "yolo" and "yolo/<card>"
 FORBIDDEN_FLAGS = frozenset({"--force", "-f", "--force-with-lease", "-D", "--delete-force"})
@@ -114,6 +114,11 @@ def start_card(repo: Path, session_branch: str, card_id: str) -> Snapshot:
     return Snapshot(branch=branch, head=head(repo))
 
 
+def diff(repo: Path, session_branch: str, card_id: str) -> str:
+    """What a card's branch changes against the yolo branch (read only), for its reviewer."""
+    return _git(repo, "diff", f"{session_branch}...{card_branch(session_branch, card_id)}").stdout
+
+
 def return_to_session(repo: Path, session_branch: str) -> None:
     """Back on the yolo branch (a parked card gives up the working tree; its branch stays)."""
     if session_branch in PROTECTED:
@@ -156,8 +161,10 @@ def commit_card_work(repo: Path, snapshot: Snapshot, card_id: str, trailers: lis
 def integrate(repo: Path, session_branch: str, card_id: str, trailers: list[str]) -> str:
     """After approval: merge --no-ff the card branch into the yolo branch with the trailers, then
     delete the card branch with `branch -d`, which refuses an unmerged branch -- no work is ever lost.
-    Returns the integration commit."""
+    Returns the integration commit. The guard runs before switching: if someone moved the tree to
+    main (or anywhere else), that is reported, never silently undone."""
     branch = card_branch(session_branch, card_id)
+    guard(repo, session_branch, {card_id})
     _git(repo, "switch", session_branch)
     guard(repo, session_branch, {card_id})
     _git(repo, "merge", "--no-ff", branch, "-m", _message(f"yolo: {card_id}", trailers))

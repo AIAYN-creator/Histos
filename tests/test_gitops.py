@@ -153,3 +153,22 @@ def test_no_other_module_runs_git():
         if re.search(r"""["']git["']""", text) and "subprocess" in text:
             offenders.append(path.name)
     assert offenders == []
+
+
+def test_integrate_reports_a_tree_moved_to_main_instead_of_undoing_it(repo):
+    gitops.ensure_session_branch(repo, "yolo", "main")
+    snap = gitops.start_card(repo, "yolo", "cod-a")
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    gitops.commit_card_work(repo, snap, "cod-a", [])
+    git(repo, "switch", "-q", "main")  # someone moved the tree
+    with pytest.raises(gitops.BranchGuardError):
+        gitops.integrate(repo, "yolo", "cod-a", [])
+    assert gitops.current_branch(repo) == "main"  # reported, left as it was
+
+
+def test_diff_shows_what_a_card_branch_changes(repo):
+    gitops.ensure_session_branch(repo, "yolo", "main")
+    snap = gitops.start_card(repo, "yolo", "cod-a")
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    gitops.commit_card_work(repo, snap, "cod-a", [])
+    assert "+x = 1" in gitops.diff(repo, "yolo", "cod-a")
