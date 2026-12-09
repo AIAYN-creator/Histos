@@ -154,6 +154,24 @@ def test_a_rejected_card_is_fixed_on_its_branch_and_three_rejections_park(env, m
     assert "yolo: cod-b" not in git(repo, "log", "--format=%s", "yolo")
 
 
+def test_a_proposal_with_no_valid_review_in_three_tries_waits_for_the_human(env, monkeypatch):
+    """pru-v400-clis-reales: invalid verdicts had no limit, and the loop reviewed one card 7 times
+    until the budget ran out."""
+    vault, repo, usage = env
+    fake = Fake(usage, verdicts={"cod-a": ["looks good to me"] * 10})
+    go(monkeypatch, vault, repo, fake)
+    assert sum(1 for kind, card, _ in fake.calls if kind == "review" and card == "cod-a") == 3
+    c = colors(vault)
+    assert c["cod-a"] == canvas.PENDING_REVIEW  # still a proposal: the human reviews it
+    assert c["cod-b"] == canvas.APPROVED and c["dec-c"] == canvas.APPROVED  # the tree was released
+    state = archived(vault)
+    assert state["status"] == "finished"
+    assert any(p["card"] == "cod-a" and p["reason"] == "review_attempts" for p in state["parked"])
+    assert git(repo, "branch", "--list", "yolo-cards/cod-a").strip()  # its work is kept
+    kept = (vault / ".histos" / "yolo" / "rejected" / "cod-a.reviewer.txt").read_text(encoding="utf-8")
+    assert "looks good to me" in kept and "bad_verdict" in kept  # why it was refused, for the human
+
+
 @pytest.mark.parametrize("build", [
     lambda cwd: Run(Outcome.SUCCESS, "I did it, trust me", 0.1),                      # no ## Output
     lambda cwd: Run(Outcome.TIMEOUT, "", 60.0, "ran past 60 s"),

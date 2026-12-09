@@ -4,8 +4,8 @@
 stop <reason>. `histos yolo next --as ID` prints it (a session without --run); `yolo start --run`
 walks it. Same state, same answer -- --run is just a loop over it.
 
-`to_park` says which cards have to leave the session first: 3 attempts spent, or 3 rejections
-by a reviewer. Both are counted from events.jsonl, so they hold in both modes.
+`to_park` says which cards have to leave the session first: 3 attempts spent, 3 rejections by a
+reviewer, or a proposal that got no valid review in 3 tries (it stays a proposal, for the human). Both are counted from events.jsonl, so they hold in both modes.
 """
 from __future__ import annotations
 
@@ -50,7 +50,15 @@ def to_park(vault_root: Path, state: dict, data: dict) -> list[tuple[str, str]]:
     out = []
     for card_id in state.get("cards") or {}:
         card = canvas.find_card(data, card_id)
-        if card is None or card_id in parked or card["color"] not in (canvas.BACKLOG, canvas.IN_PROGRESS):
+        if card is None or card_id in parked:
+            continue
+        if card["color"] == canvas.PENDING_REVIEW:
+            # No valid review in 3 tries (failed runs or invalid verdicts since the proposal): the
+            # proposal waits for the human instead of being reviewed forever (pru-v400-clis-reales).
+            if contract.attempts_used(log, card_id, role="reviewer", since=since) >= contract.MAX_ATTEMPTS:
+                out.append((card_id, "review_attempts"))
+            continue
+        if card["color"] not in (canvas.BACKLOG, canvas.IN_PROGRESS):
             continue
         if contract.attempts_used(log, card_id, since=since) >= contract.MAX_ATTEMPTS:
             out.append((card_id, "attempts"))
@@ -84,7 +92,8 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
 
     if can_review:
         for card_id in order:
-            if card_id in mine and card_id not in busy and color.get(card_id) == canvas.PENDING_REVIEW:
+            if card_id in mine and card_id not in busy and card_id not in parked \
+                    and color.get(card_id) == canvas.PENDING_REVIEW:
                 if as_identity and as_identity in session.builders_of(card_id):
                     continue
                 return Action(REVIEW, card_id)

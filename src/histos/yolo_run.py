@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, lock,
-               operations, workers, yolo, yolo_ops)
+               operations, workers, yolo, yolo_budget, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
 from .hostqueue import Slots, submit, uses_repo
@@ -32,10 +32,15 @@ BUILDER_RULES = """You are a builder in a Histos yolo session. Histos runs this 
 REVIEWER_RULES = """You are the reviewer of card {card} in a Histos yolo session. Another agent built it.
 - Read the proposal{and_diff}. You may read files and run the tests; change nothing.
 - Do NOT run git and do NOT run histos: Histos records your verdict.
-- End your answer with a line that reads exactly `## Output`, then either
-  `verdict: approve`
-  or
-  `verdict: reject`, a line `feedback:` and what the builder has to change.
+- End your answer with a line that reads exactly `## Output`, followed by plain lines, no
+  markdown around them. Either:
+
+verdict: approve
+
+  or:
+
+verdict: reject
+feedback: what the builder has to change
 """
 
 
@@ -206,7 +211,7 @@ class Runner:
                 cwd = repo
                 where = f"You are in its repository, {repo}, on the card's own branch. Write files there."
             else:
-                job.scratch = tempfile.TemporaryDirectory(prefix="histos-yolo-")
+                job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
                 cwd = Path(job.scratch.name)
                 where = (f"This card doesn't change code: read the repository at {repo} if you need to, "
                          "but write nothing there.")
@@ -258,7 +263,7 @@ class Runner:
                 cwd = repo  # where its tests run; the reviewer must leave git as it found it, too
                 job.snapshot = gitops.Snapshot(gitops.current_branch(repo), gitops.head(repo))
             else:
-                job.scratch = tempfile.TemporaryDirectory(prefix="histos-yolo-")
+                job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
                 cwd = Path(job.scratch.name)
             future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "reviewer",
                             worker, prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
@@ -303,7 +308,7 @@ class Runner:
         try:
             draft = contract.parse_builder(run.output)
         except contract.ContractError as e:
-            contract.reject_output(self.vault, job.card, "builder", job.identity, e)
+            contract.reject_output(self.vault, job.card, "builder", job.identity, e, run.output)
             return
         path = contract.write_draft(self.vault, job.card, draft)
         if yolo_ops.cli(self.vault, "propose", job.card, "--file", str(path)).code != 0:
@@ -317,9 +322,9 @@ class Runner:
         try:
             verdict = contract.parse_review(run.output)
         except contract.ContractError as e:
-            contract.reject_output(self.vault, job.card, "reviewer", job.identity, e)
-            if contract.attempts_used(events.read(self.vault), job.card, role="reviewer") >= contract.MAX_ATTEMPTS:
-                print(f"'{job.card}' got no valid review in {contract.MAX_ATTEMPTS} tries: it waits for the human")
+            contract.reject_output(self.vault, job.card, "reviewer", job.identity, e, run.output)
+            print(f"invalid review of '{job.card}' ({e.reason}): kept in "
+                  f"{contract.rejected_path(self.vault, job.card, 'reviewer')}")
             return
         if not verdict.approve:
             r = yolo_ops.cli(self.vault, "yolo", "review", job.card, "--reviewer", job.identity, "--reject",
