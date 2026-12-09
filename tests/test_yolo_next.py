@@ -1,0 +1,137 @@
+"""The yolo state machine and the budget (cod-yolo-runner, part 2)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from conftest import run
+
+from histos import canvas, frontmatter, operations, tokens, yolo, yolo_budget
+from histos.yolo_next import Action, decide, to_park
+
+T0 = "2026-12-09T10:00:00+01:00"
+
+
+def state(**kw):
+    s = {"version": 1, "session_id": "s1", "status": "running", "started_at": T0, "started_by": "human",
+         "branch": "yolo", "roles": {"orchestrator": ["o1"], "builder": ["b1", "b2"], "reviewer": ["r1"]},
+         "cards": {}, "parked": []}
+    s.update(kw)
+    return s
+
+
+@pytest.fixture
+def vault(initialized_vault, monkeypatch):
+    for c in ("cod-a", "cod-b", "dec-c"):
+        run(monkeypatch, initialized_vault, "add-card", c, "--title", c)
+    return initialized_vault
+
+
+def paint(vault, **colors):
+    data = canvas.load(vault)
+    for cid, color in colors.items():
+        canvas.find_card(data, cid.replace("_", "-"))["color"] = color
+    canvas.save(vault, data)
+
+
+def set_worker(vault, card_id, worker):
+    path = canvas.card_file_path(vault, canvas.find_card(canvas.load(vault), card_id))
+    meta, body = frontmatter.read(path)
+    meta[operations.WORKER_KEY] = worker
+    frontmatter.write(path, meta, body)
+
+
+def test_stops_first(vault):
+    assert decide(vault, state(status="stopped", stop_reason="human")) == Action("stop", reason="human")
+    assert decide(vault, state(), budget=yolo_budget.EXHAUSTED) == Action("stop", reason="budget")
+
+
+def test_builds_in_order_and_review_comes_first(vault):
+    s = state()
+    assert decide(vault, s).kind == "build"
+    paint(vault, cod_b=canvas.PENDING_REVIEW)
+    s["cards"]["cod-b"] = {"builders": ["b1"]}
+    assert decide(vault, s) == Action("review", "cod-b")
+    assert decide(vault, s, as_identity="b1").kind == "build"     # b1 built it: never reviews it
+    assert decide(vault, s, as_identity="r1") == Action("review", "cod-b")
+
+
+def test_one_code_card_owns_the_tree(vault):
+    s = state(repo_card="cod-a", cards={"cod-a": {"builders": ["b1"]}})
+    paint(vault, cod_a=canvas.PENDING_REVIEW)
+    got = {decide(vault, s, busy={"cod-a"}).card}
+    assert got == {"dec-c"}  # cod-b waits for cod-a; the decision doesn't
+
+
+def test_in_progress_cards_go_on_with_their_holder(vault):
+    s = state(cards={"cod-a": {"builders": ["b1"]}})
+    paint(vault, cod_a=canvas.IN_PROGRESS)
+    set_worker(vault, "cod-a", "b1")
+    assert decide(vault, s) == Action("build", "cod-a")
+    assert decide(vault, s, as_identity="b1") == Action("build", "cod-a")
+    assert decide(vault, s, as_identity="b2").card != "cod-a"
+
+
+def test_the_reserve_lets_only_cards_under_way_go_on(vault):
+    s = state(cards={"cod-b": {"builders": ["b1"]}})  # cod-b was rejected: back in Backlog, still ours
+    assert decide(vault, s, budget=yolo_budget.RESERVE) == Action("build", "cod-b")
+    s["cards"] = {}
+    assert decide(vault, s, budget=yolo_budget.RESERVE) == Action("stop", reason="budget")
+
+
+def test_wait_and_the_natural_end(vault):
+    paint(vault, cod_a=canvas.APPROVED, cod_b=canvas.APPROVED, dec_c=canvas.APPROVED)
+    assert decide(vault, state()) == Action("stop", reason="backlog_empty")
+    paint(vault, dec_c=canvas.PENDING_REVIEW)
+    s = state(cards={"dec-c": {"builders": ["b1"]}})
+    assert decide(vault, s, busy={"dec-c"}) == Action("wait")
+
+
+def test_parked_cards_are_skipped(vault):
+    s = state(parked=[{"card": "cod-a", "reason": "no_worker"}, {"card": "cod-b", "reason": "x"}])
+    assert decide(vault, s) == Action("build", "dec-c")
+
+
+def test_three_attempts_or_three_rejections_park(vault, monkeypatch):
+    s = state(cards={"cod-a": {}, "cod-b": {}})
+    paint(vault, cod_a=canvas.IN_PROGRESS)
+    log = [{"event": "worker_finished", "card": "cod-a", "ts": "2026-12-09T11:00:00+01:00",
+            "data": {"role": "builder", "outcome": "failed"}}] * 3
+    log += [{"event": "rejected", "card": "cod-b", "ts": "2026-12-09T11:00:00+01:00",
+             "data": {"rejected_by": "agent:r1"}}] * 3
+    log += [{"event": "rejected", "card": "cod-b", "ts": "2026-12-09T09:00:00+01:00",
+             "data": {"rejected_by": "agent:r1"}}]  # before the session: doesn't count
+    monkeypatch.setattr("histos.yolo_next.events.read", lambda v: log)
+    assert sorted(to_park(vault, s, canvas.load(vault))) == [("cod-a", "attempts"), ("cod-b", "rejections")]
+
+
+class Source:
+    def __init__(self, *records):
+        self.records = records
+
+    def read_records(self):
+        return list(self.records)
+
+
+def rec(ts, n, model="Opus 5.5"):
+    return tokens.UsageRecord(ts=ts, provider="x", model=model, session_id=None, input_tokens=n, output_tokens=0,
+                              cache_creation_tokens=0, cache_read_tokens=0)
+
+
+def test_budget_counts_only_since_the_start(vault):
+    start = datetime(2026, 12, 9, 10, tzinfo=timezone(timedelta(hours=1)))
+    src = Source(rec(start - timedelta(hours=1), 1000), rec(start + timedelta(minutes=5), 300))
+    usage = yolo_budget.measure(vault, start.isoformat(), [src])
+    assert usage.tokens == 300
+    assert yolo_budget.check({"tokens": 1000}, usage) == yolo_budget.OK
+    assert yolo_budget.check({"tokens": 330}, usage) == yolo_budget.RESERVE      # 91 % >= 90 %
+    assert yolo_budget.check({"tokens": 300}, usage) == yolo_budget.EXHAUSTED
+    assert yolo_budget.check({"tokens": 1000, "reserve_pct": 80}, usage) == yolo_budget.RESERVE
+    assert yolo_budget.check(None, usage) == yolo_budget.OK                      # only unmetered workers
+
+
+def test_usd_only_with_unpriced_usage_stops(vault):
+    start = datetime(2026, 12, 9, 10, tzinfo=timezone(timedelta(hours=1)))
+    usage = yolo_budget.measure(vault, start.isoformat(),
+                                [Source(rec(start + timedelta(minutes=1), 10, model="mystery-model-9"))])
+    assert usage.unpriced
+    assert yolo_budget.check({"usd": 100}, usage) == yolo_budget.EXHAUSTED
+    assert yolo_budget.check({"usd": 100, "tokens": 1000}, usage) == yolo_budget.OK

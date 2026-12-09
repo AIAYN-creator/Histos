@@ -1,0 +1,119 @@
+"""The yolo state machine (dec-yolo-loop sections 0-3, dec-yolo-workers section 2).
+
+`decide` is the only thing that chooses what happens next: build <card>, review <card>, wait or
+stop <reason>. `histos yolo next --as ID` prints it (a session without --run); `yolo start --run`
+walks it. Same state, same answer -- --run is just a loop over it.
+
+`to_park` says which cards have to leave the session first: 3 attempts spent, or 3 rejections
+by a reviewer. Both are counted from events.jsonl, so they hold in both modes.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import canvas, contract, critical, events, frontmatter, operations, yolo, yolo_budget
+from .hostqueue import uses_repo
+
+BUILD, REVIEW, WAIT, STOP = "build", "review", "wait", "stop"
+MAX_REJECTIONS = 3
+
+
+@dataclass(frozen=True)
+class Action:
+    kind: str
+    card: str | None = None
+    reason: str | None = None
+
+    def __str__(self) -> str:
+        return " ".join(x for x in (self.kind, self.card or self.reason) if x)
+
+
+def _ordered(vault_root: Path, data: dict) -> list[str]:
+    """Critical path first, then canvas order."""
+    path = critical.current_path(vault_root, data)
+    first = list(path.cards) if path is not None else []
+    rest = [c["id"] for c in canvas.cards(data) if c["id"] not in first]
+    return first + rest
+
+
+def rejections(log: list[dict], card_id: str, since: str) -> int:
+    return sum(1 for e in log if e.get("card") == card_id and e.get("event") == "rejected"
+               and e.get("ts", "") >= since
+               and str((e.get("data") or {}).get("rejected_by", "")).startswith(operations.AGENT_PREFIX))
+
+
+def to_park(vault_root: Path, state: dict, data: dict) -> list[tuple[str, str]]:
+    log = events.read(vault_root)
+    since = state["started_at"]
+    parked = yolo.parked_ids(state)
+    out = []
+    for card_id in state.get("cards") or {}:
+        card = canvas.find_card(data, card_id)
+        if card is None or card_id in parked or card["color"] not in (canvas.BACKLOG, canvas.IN_PROGRESS):
+            continue
+        if contract.attempts_used(log, card_id, since=since) >= contract.MAX_ATTEMPTS:
+            out.append((card_id, "attempts"))
+        elif rejections(log, card_id, since) >= MAX_REJECTIONS:
+            out.append((card_id, "rejections"))
+    return out
+
+
+def _worker_of(vault_root: Path, card: dict) -> str | None:
+    path = canvas.card_file_path(vault_root, card)
+    return frontmatter.read(path)[0].get(operations.WORKER_KEY) if path.exists() else None
+
+
+def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identity: str | None = None,
+           busy: frozenset[str] | set[str] = frozenset(), budget: str = yolo_budget.OK) -> Action:
+    if state.get("status") != yolo.STATUS_RUNNING:
+        return Action(STOP, reason=state.get("stop_reason") or "human")
+    if budget == yolo_budget.EXHAUSTED:
+        return Action(STOP, reason="budget")
+    data = data if data is not None else canvas.load(vault_root)
+    session = yolo.YoloSession(state["session_id"], state["status"],
+                               {r: tuple(state["roles"].get(r, [])) for r in yolo.ROLES},
+                               dict(state.get("cards") or {}), state)
+    role = session.role_of(as_identity) if as_identity else None
+    can_build = as_identity is None or role in ("builder", "orchestrator")
+    can_review = as_identity is None or role in ("reviewer", "orchestrator")
+    mine = set(state.get("cards") or {})
+    parked = yolo.parked_ids(state)
+    order = _ordered(vault_root, data)
+    color = {c["id"]: c["color"] for c in canvas.cards(data)}
+
+    if can_review:
+        for card_id in order:
+            if card_id in mine and card_id not in busy and color.get(card_id) == canvas.PENDING_REVIEW:
+                if as_identity and as_identity in session.builders_of(card_id):
+                    continue
+                return Action(REVIEW, card_id)
+
+    if can_build:
+        for card_id in order:  # under way: keep going (a failed attempt, a resumed session)
+            if card_id in mine and card_id not in busy and card_id not in parked \
+                    and color.get(card_id) == canvas.IN_PROGRESS:
+                holder = _worker_of(vault_root, canvas.find_card(data, card_id))
+                if as_identity is None or holder == as_identity:
+                    return Action(BUILD, card_id)
+        owner = state.get("repo_card")
+        for card_id in order:
+            if color.get(card_id) != canvas.BACKLOG or card_id in busy or card_id in parked:
+                continue
+            if budget == yolo_budget.RESERVE and card_id not in mine:
+                continue  # in the reserve only what's under way (e.g. a rejected card) goes on
+            if uses_repo(card_id) and owner and owner != card_id:
+                continue  # one code card owns the working tree until it's integrated or parked
+            return Action(BUILD, card_id)
+
+    outstanding = busy or any(color.get(c) in (canvas.IN_PROGRESS, canvas.PENDING_REVIEW)
+                              for c in mine if c not in parked)
+    if outstanding or (budget == yolo_budget.RESERVE and not as_identity and _any_backlog(color, parked)):
+        return Action(WAIT) if outstanding else Action(STOP, reason="budget")
+    if as_identity and _any_backlog(color, parked):
+        return Action(WAIT)
+    return Action(STOP, reason="backlog_empty")
+
+
+def _any_backlog(color: dict, parked: set[str]) -> bool:
+    return any(c == canvas.BACKLOG and cid not in parked for cid, c in color.items())
