@@ -311,6 +311,7 @@ In a real terminal: it asks you to type the vault's name, so no agent can start 
 ### 4. Follow it, stop it, pick it up
 
 - `histos yolo status`, from any terminal: cards, budget, branch, what's running right now.
+- **What the budget counts:** with `--run`, the tokens of the workers' own runs, read from their logs (for Claude Code, only the transcripts of sessions that ran in the repository or in a yolo scratch folder, so your other Claude sessions don't count). Cache reads count as tokens like any other: a CLI agent re-reads its whole context on every turn, so a small card can take a few hundred thousand tokens. Without `--run`, everything your agent session spends counts.
 - **Ctrl+C** once: running workers finish, then it stops. Twice: they're killed, child processes included. `histos yolo stop` stops it from another terminal; `--finish` closes it for good.
 - `histos yolo resume` (a terminal again) picks up a stopped or cut session, after a dead battery too. It never throws away uncommitted work: if a card branch has some, it stops and leaves the decision to you. Raise the budget with `--budget-tokens`.
 
@@ -323,6 +324,8 @@ In a real terminal: it asks you to type the vault's name, so no agent can start 
 ### Parked cards
 
 A card yolo couldn't finish — three spent attempts, three rejections, or a change only you can make (a guide, the config, the evals, the plan) — goes back to Backlog with a `status_note` saying why, and the session leaves it alone. Its card branch is kept. Fix what it needed (`histos describe`, a guide change) and work it normally, or leave it for your next session.
+
+A proposal that got no valid review in three tries (the reviewer's run failed, or its answer had no readable verdict) stays in **Proposal pending review** for you to review yourself; its work is on its card branch, which yolo didn't merge. Why an output was refused: `.histos/yolo/rejected/`.
 
 ## Upgrading a vault from v2
 
