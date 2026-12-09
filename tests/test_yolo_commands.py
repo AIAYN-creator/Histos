@@ -1,0 +1,155 @@
+"""yolo start/stop/status/next/park/resume without --run (cod-yolo-runner, part 3)."""
+import subprocess
+
+import pytest
+from conftest import run
+
+from histos import canvas, events, frontmatter, gitops, lock, operations, yolo
+from histos.commands import yolo as yolo_cmd
+
+
+def git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    remote, work = tmp_path / "remote.git", tmp_path / "repo"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    work.mkdir()
+    git(work, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "h@example.com"), ("user.name", "H"), ("commit.gpgsign", "false")):
+        git(work, "config", k, v)
+    (work / "README.md").write_text("hi\n", encoding="utf-8")
+    git(work, "add", "README.md")
+    git(work, "commit", "-q", "-m", "init")
+    git(work, "remote", "add", "origin", str(remote))
+    git(work, "push", "-q", "origin", "main")
+    return work
+
+
+@pytest.fixture
+def vault(initialized_vault, monkeypatch):
+    monkeypatch.setattr(yolo_cmd, "CONFIRM", lambda v: True)
+    for c in ("cod-a", "dec-b"):
+        run(monkeypatch, initialized_vault, "add-card", c, "--title", c)
+    return initialized_vault
+
+
+def start(monkeypatch, vault, repo, *extra):
+    return run(monkeypatch, vault, "yolo", "start", "--repo", str(repo), "--budget-tokens", "1000000",
+               "--orchestrator", "o1", "--builder", "b1", "--builder", "b2", "--reviewer", "r1", *extra)
+
+
+def test_start_needs_a_terminal(initialized_vault, monkeypatch, repo):
+    assert start(monkeypatch, initialized_vault, repo) == 1  # pytest's stdin isn't a TTY
+    assert yolo.load(initialized_vault) is None
+    assert gitops.current_branch(repo) == "main"
+
+
+def test_start_writes_the_state_and_the_branch(vault, monkeypatch, repo):
+    assert start(monkeypatch, vault, repo, "--model", "reasoning=Opus 5.5") == 0
+    s = yolo.load(vault).state
+    assert s["status"] == "running" and s["branch"] == "yolo" and s["models"] == {"reasoning": "Opus 5.5"}
+    assert s["base_commit"] == git(repo, "rev-parse", "main") and gitops.current_branch(repo) == "yolo"
+    assert [e for e in events.read(vault) if e["event"] == "yolo_started"]
+    assert start(monkeypatch, vault, repo) == 1  # one session at a time
+
+
+@pytest.mark.parametrize("extra, why", [
+    (["--branch", "main"], "main"),
+    (["--model", "huge=X"], "TIER"),
+])
+def test_start_refuses(vault, monkeypatch, repo, capsys, extra, why):
+    assert start(monkeypatch, vault, repo, *extra) == 1
+    assert why in capsys.readouterr().err and yolo.load(vault) is None
+
+
+def test_start_refuses_a_dirty_repo_and_no_budget(vault, monkeypatch, repo):
+    (repo / "dirty").write_text("x", encoding="utf-8")
+    assert start(monkeypatch, vault, repo) == 1
+    (repo / "dirty").unlink()
+    assert run(monkeypatch, vault, "yolo", "start", "--repo", str(repo), "--orchestrator", "o1",
+               "--builder", "b1", "--reviewer", "r1") == 1
+
+
+def test_stop_status_and_finish_need_no_terminal(vault, monkeypatch, repo, capsys):
+    start(monkeypatch, vault, repo)
+    monkeypatch.setattr(yolo_cmd, "CONFIRM", yolo_cmd._confirm)
+    assert run(monkeypatch, vault, "yolo", "stop") == 0
+    assert yolo.load(vault).state["stop_reason"] == "human"
+    capsys.readouterr()
+    assert run(monkeypatch, vault, "yolo", "status") == 0
+    assert "stopped (human)" in capsys.readouterr().out
+    assert run(monkeypatch, vault, "yolo", "stop", "--finish") == 0
+    assert yolo.load(vault) is None and list((vault / ".histos").glob("yolo-*.json"))
+
+
+def test_next_walks_build_then_review(vault, monkeypatch, repo, capsys, tmp_path):
+    start(monkeypatch, vault, repo)
+    capsys.readouterr()
+    run(monkeypatch, vault, "yolo", "next", "--as", "b1")
+    action = capsys.readouterr().out.strip()
+    assert action.startswith("build ")
+    card = action.split()[1]
+
+    run(monkeypatch, vault, "assign", card, "--worker", "b1")
+    with lock.vault_lock(vault, "t", actor="agent"):
+        s = yolo.load(vault).state
+        yolo.card_entry(s, card)["builders"].append("b1")
+        yolo.save(vault, s)
+    draft = tmp_path / "d.md"
+    draft.write_text("# Draft\n\nA proposal with enough words here.\n", encoding="utf-8")
+    assert run(monkeypatch, vault, "propose", card, "--file", str(draft)) == 0
+    capsys.readouterr()
+    run(monkeypatch, vault, "yolo", "next", "--as", "r1")
+    assert capsys.readouterr().out.strip() == f"review {card}"
+    run(monkeypatch, vault, "yolo", "next", "--as", "b1")
+    assert not capsys.readouterr().out.strip().startswith(f"review {card}")  # its builder never reviews it
+
+
+def test_park_by_the_holder_only(vault, monkeypatch, repo):
+    start(monkeypatch, vault, repo)
+    run(monkeypatch, vault, "assign", "cod-a", "--worker", "b1")
+    assert run(monkeypatch, vault, "yolo", "park", "cod-a", "--as", "b2", "--reason", "x") == 1
+    assert run(monkeypatch, vault, "yolo", "park", "cod-a", "--as", "b1", "--reason", "needs ARCHITECTURE.md") == 0
+    card = canvas.find_card(canvas.load(vault), "cod-a")
+    meta = frontmatter.read(canvas.card_file_path(vault, card))[0]
+    assert card["color"] == canvas.BACKLOG and "parked" in meta["status_note"]
+    assert yolo.parked_ids(yolo.load(vault).state) == {"cod-a"}
+
+
+def test_resume_hands_cards_over_and_retries_the_push(vault, monkeypatch, repo):
+    start(monkeypatch, vault, repo)
+    run(monkeypatch, vault, "assign", "dec-b", "--worker", "b1")
+    with lock.vault_lock(vault, "t", actor="human"):
+        s = yolo.load(vault).state
+        yolo.card_entry(s, "dec-b")["builders"].append("b1")
+        s["push_pending"] = True
+        yolo.save(vault, s)
+    run(monkeypatch, vault, "yolo", "stop")
+
+    assert run(monkeypatch, vault, "yolo", "resume", "--budget-tokens", "2000000") == 0
+    s = yolo.load(vault).state
+    assert s["status"] == "running" and s["budget"]["tokens"] == 2000000 and s["resumed_at"]
+    assert s["cards"]["dec-b"]["builders"] == ["b1", "b2"]
+    meta = frontmatter.read(canvas.card_file_path(vault, canvas.find_card(canvas.load(vault), "dec-b")))[0]
+    assert meta[operations.WORKER_KEY] == "b2"
+    assert s["push_pending"] is False and git(repo, "ls-remote", "origin", "refs/heads/yolo")
+
+
+def test_resume_stops_on_uncommitted_changes(vault, monkeypatch, repo, capsys):
+    start(monkeypatch, vault, repo)
+    run(monkeypatch, vault, "yolo", "stop")
+    (repo / "half-done.py").write_text("x", encoding="utf-8")
+    assert run(monkeypatch, vault, "yolo", "resume") == 1
+    assert "nothing was discarded" in capsys.readouterr().err
+    assert (repo / "half-done.py").exists()
+
+
+def test_resume_needs_a_terminal(vault, monkeypatch, repo):
+    start(monkeypatch, vault, repo)
+    run(monkeypatch, vault, "yolo", "stop")
+    monkeypatch.setattr(yolo_cmd, "CONFIRM", yolo_cmd._confirm)
+    assert run(monkeypatch, vault, "yolo", "resume") == 1
+    assert yolo.load(vault).state["status"] == "stopped"

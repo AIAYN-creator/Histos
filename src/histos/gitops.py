@@ -114,6 +114,13 @@ def start_card(repo: Path, session_branch: str, card_id: str) -> Snapshot:
     return Snapshot(branch=branch, head=head(repo))
 
 
+def return_to_session(repo: Path, session_branch: str) -> None:
+    """Back on the yolo branch (a parked card gives up the working tree; its branch stays)."""
+    if session_branch in PROTECTED:
+        raise BranchGuardError(f"'{session_branch}' can't be a yolo branch")
+    _git(repo, "switch", session_branch)
+
+
 def check_worker_untouched(repo: Path, snapshot: Snapshot) -> None:
     """After the worker: same branch, same HEAD. Anything else means it ran git; nothing is undone,
     the runner counts it as a failed attempt and leaves the branch for the human."""

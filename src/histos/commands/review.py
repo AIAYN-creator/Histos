@@ -238,7 +238,7 @@ def cmd_reject(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_yolo(args: argparse.Namespace) -> int:
+def cmd_yolo_review(args: argparse.Namespace) -> int:
     """`histos yolo review`: an agent reviewer's decision inside a yolo session."""
     vault_root = _vault_root()
     decision = operations.YOLO_APPROVE if args.approve else operations.YOLO_REJECT

@@ -31,9 +31,9 @@ from .commands.review import (
     cmd_propose,
     cmd_reject,
     cmd_retry,
-    cmd_yolo,
 )
 from .commands.plans import cmd_plan
+from .commands.yolo import cmd_yolo
 from .commands.routing import cmd_classify, cmd_context, cmd_guide, cmd_implement, cmd_model
 
 
@@ -287,6 +287,36 @@ def build_parser() -> argparse.ArgumentParser:
     decision.add_argument("--approve", action="store_true")
     decision.add_argument("--reject", action="store_true")
     g.add_argument("--feedback", default=None, help="required with --reject: what the builder has to change")
+
+    g = yolo_sub.add_parser("start", help="(human, needs a terminal) start a yolo session on a separate branch")
+    g.add_argument("--repo", required=True, help="the code repository the cards change (its working tree must be clean)")
+    g.add_argument("--branch", default="yolo", help="the yolo branch (never main/master; default: yolo)")
+    g.add_argument("--model", action="append", default=[], metavar="TIER=MODEL",
+                   help="the model authorized for a tier (fast, exec, reasoning); repeatable")
+    g.add_argument("--budget-tokens", type=int, default=None, help="stop after this many tokens")
+    g.add_argument("--budget-usd", type=float, default=None, help="stop after this cost (needs token_pricing)")
+    g.add_argument("--reserve-pct", type=float, default=None, help="stop taking new cards at this %% left (default 10)")
+    g.add_argument("--run", action="store_true", help="Histos runs the loop itself with the workers in ~/.histos/workers.json")
+    g.add_argument("--orchestrator", action="append", default=[], metavar="ID", help="without --run: the orchestrator identity")
+    g.add_argument("--builder", action="append", default=[], metavar="ID", help="without --run: a builder identity; repeatable")
+    g.add_argument("--reviewer", action="append", default=[], metavar="ID", help="without --run: a reviewer identity; repeatable")
+
+    g = yolo_sub.add_parser("stop", help="(human) stop the yolo session; it can be resumed")
+    g.add_argument("--finish", action="store_true", help="close it for good (kept as .histos/yolo-<id>.json)")
+
+    yolo_sub.add_parser("status", help="the yolo session: cards, budget, branch, what's running (read only)")
+
+    g = yolo_sub.add_parser("next", help="(agent, without --run) the one next action: build, review, wait or stop")
+    g.add_argument("--as", dest="as_identity", required=True, metavar="ID", help="your identity in the session")
+
+    g = yolo_sub.add_parser("park", help="(builder) set a card aside for the human, e.g. it needs a protected file")
+    g.add_argument("id")
+    g.add_argument("--as", dest="as_identity", required=True, metavar="ID", help="your builder identity")
+    g.add_argument("--reason", required=True)
+
+    g = yolo_sub.add_parser("resume", help="(human, needs a terminal) pick a stopped or cut session up again")
+    g.add_argument("--budget-tokens", type=int, default=None, help="raise the token budget")
+    g.add_argument("--budget-usd", type=float, default=None, help="raise the USD budget")
     p.set_defaults(func=cmd_yolo)
 
     p = sub.add_parser(
