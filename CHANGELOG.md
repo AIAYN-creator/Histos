@@ -2,6 +2,14 @@
 
 All notable changes to Histos. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each released version has its [GitHub Release](https://github.com/AIAYN-creator/Histos/releases) with the desktop app attached.
 
+## [3.5.2] - 2026-12-09
+
+### Added
+
+- **`histos unassign <id>`.** The agent lets go of an In progress card it won't work on now, and the card goes back to Backlog, or to Blocked if a dependency is open. It only releases the caller's own card (`--worker`, default `parent`), or another worker's with `--takeover` when the human says so. If nothing was done on the card since `assign` (no proposal, no refused attempt, no implementation started), the event carries `idle: true` and history doesn't count that stretch. Until now a card assigned too early stayed In progress with its agent clock running.
+- **`histos link <id> --remove ID... --authorized`.** It takes a dependency away: the arrow, or the implied dependency `arrange` moved into the frontmatter. It needs the human's yes, like adding one. Two Approved cards keep their dependency, because it's part of what was approved. The one exception is an Approved card that depends on a card that isn't approved, since that can only be a mistake. Recorded as `dependency_removed`.
+- `histos undo` reverts both commands.
+
 ## [3.5.1] - 2026-12-09
 
 ### Added
@@ -242,6 +250,7 @@ Found in the v3 audit (dependency scan, static analysis, manual review of every 
 
 First version: the formal `.canvas` schema, card frontmatter, the CLI (`init`, `add-card`, `link`, `describe`, `assign`, `context`, `propose`, `diff`, `approve`, `reject`, `status`, `validate`) and the agent instructions (`AGENTS.md`/`CLAUDE.md`).
 
+[3.5.2]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.2
 [3.5.1]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.1
 [3.5.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.0
 [3.4.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.4.0

@@ -26,6 +26,8 @@ SNAPSHOT_FILENAME = "undo_last.json"
 REVERSIBLE_EVENTS = frozenset({
     "card_created",
     "dependency_added",
+    "dependency_removed",
+    "unassigned",
     "described",
     "assigned",
     "classified",
