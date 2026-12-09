@@ -162,6 +162,8 @@ class _Replay:
                     c.wait_open = now  # out of attempts: waiting for the human's retry
                 else:
                     self.last_done[c.worker] = (now, card_id)
+            elif name == "unassigned" and data.get("idle"):
+                c.agent_open = None  # nothing was done: the stretch since the assignment doesn't count
             elif name == "implementation_started":
                 c.implement_open = c.implement_open or now
             elif name == "implementation_done" and c.implement_open is not None:

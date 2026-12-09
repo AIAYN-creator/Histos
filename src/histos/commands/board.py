@@ -113,6 +113,12 @@ def cmd_link(args: argparse.Namespace) -> int:
         )
         return 1
 
+    if bool(args.depends_on) == bool(args.remove):
+        print("error: pass --depends-on to add dependencies or --remove to take them away (not both)", file=sys.stderr)
+        return 1
+    if args.remove:
+        return _unlink(vault_root, data, args.id, args.remove)
+
     by_id = {c["id"]: c for c in canvas.cards(data)}
     for dep in args.depends_on:
         if dep == args.id:
@@ -135,6 +141,97 @@ def cmd_link(args: argparse.Namespace) -> int:
     canvas.save(vault_root, data)
     events.emit("dependency_added", card=args.id, depends_on=list(args.depends_on))
     print(f"'{args.id}' now depends on: {', '.join(args.depends_on)}")
+    return 0
+
+
+def _unlink(vault_root, data: dict, card_id: str, removed: list[str]) -> int:
+    """Takes dependencies away: the arrow, or the implied dependency arrange moved into the
+    frontmatter. An Approved card keeps its dependencies -- they're part of what was approved --
+    except one on a card that isn't Approved itself, which can only be a mistake."""
+    by_id = {c["id"]: c for c in canvas.cards(data)}
+    card = by_id[card_id]
+    md_path = canvas.card_file_path(vault_root, card)
+    meta, body = frontmatter.read(md_path)
+    implied = list(meta.get(operations.IMPLIED_DEPENDENCIES_KEY) or [])
+    arrows = {e["fromNode"] for e in canvas.incoming_edges(data, card_id)}
+    for dep in removed:
+        if dep not in arrows and dep not in implied:
+            print(f"error: '{card_id}' doesn't depend on '{dep}'", file=sys.stderr)
+            return 1
+        if card["color"] == canvas.APPROVED and by_id.get(dep, {}).get("color") == canvas.APPROVED:
+            print(f"error: '{card_id}' is Approved and so is '{dep}' -- that dependency is part of what "
+                  "was approved", file=sys.stderr)
+            return 1
+
+    undo.stage(vault_root, [canvas.vault_canvas_path(vault_root), md_path])
+    data["edges"] = [e for e in data.get("edges", [])
+                     if not (e["toNode"] == card_id and e["fromNode"] in removed)]
+    if any(dep in implied for dep in removed):
+        kept = [d for d in implied if d not in removed]
+        if kept:
+            meta[operations.IMPLIED_DEPENDENCIES_KEY] = kept
+        else:
+            meta.pop(operations.IMPLIED_DEPENDENCIES_KEY, None)
+        frontmatter.write(md_path, meta, body)
+    canvas.recompute_blocked(data)
+    canvas.save(vault_root, data)
+    events.emit("dependency_removed", card=card_id, depends_on=list(removed))
+    print(f"'{card_id}' no longer depends on: {', '.join(removed)}")
+    return 0
+
+
+_WORK_EVENTS = frozenset({"proposed", "proposal_refused", "implementation_started"})
+
+
+def _idle_since_assigned(vault_root, card_id: str) -> bool:
+    """True if nothing was done on the card since it was last assigned: no proposal, no
+    refused attempt, no implementation started."""
+    for e in reversed(events.read(vault_root)):
+        if e.get("card") != card_id:
+            continue
+        if e.get("event") in _WORK_EVENTS:
+            return False
+        if e.get("event") == "assigned":
+            return True
+    return True
+
+
+@_with_vault_lock
+def cmd_unassign(args: argparse.Namespace) -> int:
+    """The agent lets go of a card it won't work on now: back to Backlog (or Blocked). If
+    nothing was done on it, its agent time since the assignment isn't counted."""
+    vault_root = _vault_root()
+    data = operations._load_valid(vault_root)
+    worker = args.worker or "parent"
+    for card_id in args.ids:
+        card = canvas.find_card(data, card_id)
+        if card is None:
+            print(f"error: card '{card_id}' doesn't exist", file=sys.stderr)
+            return 1
+        if card["color"] != canvas.IN_PROGRESS:
+            print(f"error: '{card_id}' isn't In progress -- nothing to let go of", file=sys.stderr)
+            return 1
+        holder = frontmatter.read(canvas.card_file_path(vault_root, card))[0].get(operations.WORKER_KEY)
+        if holder != worker and not args.takeover:
+            print(f"error: '{card_id}' is worked by {holder or 'nobody recorded'}, not {worker} -- "
+                  "'--takeover' only if the human says so", file=sys.stderr)
+            return 1
+
+    undo.stage(vault_root, [canvas.vault_canvas_path(vault_root),
+                            *(canvas.card_file_path(vault_root, canvas.find_card(data, c)) for c in args.ids)])
+    for card_id in args.ids:
+        card = canvas.find_card(data, card_id)
+        md_path = canvas.card_file_path(vault_root, card)
+        meta, body = frontmatter.read(md_path)
+        holder = meta.pop(operations.WORKER_KEY, None)
+        meta.pop("assigned_to", None)
+        frontmatter.write(md_path, meta, body)
+        card["color"] = canvas.BACKLOG
+        idle = _idle_since_assigned(vault_root, card_id)
+        events.emit("unassigned", card=card_id, worker=holder, takeover=holder != worker, idle=idle)
+        print(f"'{card_id}' -> Backlog{' (no work done: its time since the assignment is not counted)' if idle else ''}")
+    canvas.recompute_blocked(data)
+    canvas.save(vault_root, data)
     return 0
 
 
@@ -202,8 +299,9 @@ def cmd_describe(args: argparse.Namespace) -> int:
     """Updates description and/or sources in the frontmatter -- never touches the body, so
     it doesn't need to go through propose/approve (it's metadata, like assigned_to in 'assign').
     """
-    if args.text is None and args.sources is None:
-        print("error: pass --text, --sources, or both", file=sys.stderr)
+    done_when = getattr(args, "done_when", None)
+    if args.text is None and args.sources is None and done_when is None:
+        print("error: pass --text, --sources and/or --done-when", file=sys.stderr)
         return 1
 
     vault_root = _vault_root()
@@ -223,6 +321,14 @@ def cmd_describe(args: argparse.Namespace) -> int:
         print(f"error: can't find {md_path}", file=sys.stderr)
         return 1
 
+    if done_when is not None:
+        if card["color"] == canvas.APPROVED:
+            print(f"error: '{args.id}' is already Approved -- its done_when was what got approved", file=sys.stderr)
+            return 1
+        if not done_when.strip():
+            print("error: --done-when can't be empty", file=sys.stderr)
+            return 1
+
     if args.sources is not None:
         missing = [s for s in args.sources if not Path(s).expanduser().exists()]
         if missing:
@@ -235,12 +341,15 @@ def cmd_describe(args: argparse.Namespace) -> int:
         meta["description"] = args.text
     if args.sources is not None:
         meta["sources"] = args.sources
+    if done_when is not None:
+        meta["done_when"] = done_when.strip()
     frontmatter.write(md_path, meta, body)
 
     card["width"], card["height"] = canvas.estimate_card_size(meta.get("description"))
     canvas.save(vault_root, data)
     events.emit("described", card=args.id,
-                fields=[f for f, given in (("description", args.text), ("sources", args.sources)) if given is not None])
+                fields=[f for f, given in (("description", args.text), ("sources", args.sources),
+                                                     ("done_when", done_when)) if given is not None])
     _sync_permissions_deny(vault_root, _all_registered_sources(vault_root, data))
 
     print(f"'{args.id}': updated")

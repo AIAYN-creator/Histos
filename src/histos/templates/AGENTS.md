@@ -7,12 +7,12 @@ A **Histos** vault: `project.canvas` (Obsidian Canvas) is the board, each card's
 1. **Never write to `content/*.md` or to a card's `sources`.** Write a draft elsewhere and `histos propose <id> --file <draft>`; the human approves. If a source needs a change, say so. Direct writes are caught by the `content_untouched` eval.
 2. **`PROJECT.md` and `ARCHITECTURE.md` are the human's:** change them only with `histos guide propose <file> --file <draft>`.
 3. **Never touch `histos.config.yaml` or `evals/`.** If an eval looks wrong, say so. (Desktop notifications can be muted by the human with `histos notify [--on | --off | --status]`, `HISTOS_NO_NOTIFY=1`, or `notifications.enabled: false` in `histos.config.yaml`).
-4. **`--authorized` only after the human's explicit yes in this conversation** (dependencies via `add-card --depends-on`/`link`, and `model --approved`). Ask first, saying what and why. A plan's dependencies need no flag: `plan approve` is the yes.
+4. **`--authorized` only after the human's explicit yes in this conversation** (adding or removing dependencies via `add-card --depends-on`/`link`, and `model --approved`). Ask first, saying what and why. A plan's dependencies need no flag: `plan approve` is the yes.
 5. **Never run the human's commands:** `approve`, `reject`, `retry`, `accept-edit`, `guide approve`, `guide reject`, `plan approve`, `plan reject`, `pause`, `notify`, `undo`, `init --add-config`.
 6. **`histos arrange` only when the human asks.** Never change arrow colors: magenta is Histos's critical path, the rest are the human's.
 7. **Never take a card In progress for someone else.** `--takeover` only when the human says so.
 
-Free to use: `add-card` (no `--depends-on`), `assign`, `describe`, `classify`, `model --proposed`, `eval`, `propose`, `guide propose`, `plan propose`, and the reading commands. In Claude Code, denied edits in `.claude/settings.json` are intentional: don't work around them.
+Free to use: `add-card` (no `--depends-on`), `assign`, `unassign`, `describe`, `classify`, `model --proposed`, `eval`, `propose`, `guide propose`, `plan propose`, and the reading commands. In Claude Code, denied edits in `.claude/settings.json` are intentional: don't work around them.
 
 Colors: purple Backlog · orange In progress · red Blocked (derived, never set it) · yellow Proposal pending review · cyan reserved · green Approved.
 
@@ -44,12 +44,12 @@ cards:
     depends_on: [dec-format]
 ```
 
-Every `done_when` must be checkable. No tiers in the plan. After a rejection, `plan diff` shows why: answer it. Single cards later: `add-card --done-when`.
+Every `done_when` must be checkable. No tiers in the plan. After a rejection, `plan diff` shows why: answer it. Single cards later: `add-card --done-when`; to fix one, `describe --done-when`.
 
 ## Working a card
 
 1. `histos status`. **Never estimate time yourself**: status shows estimates from the human's history; "no data" is the answer.
-2. `histos assign <id> --worker <you>` (`parent`, or `sub-<id>` for a subagent).
+2. `histos assign <id> --worker <you>` (`parent`, or `sub-<id>` for a subagent) only when you start it; if you won't work it now after all, `histos unassign <id>`.
 3. `histos classify <id>` right before working: tier `fast`, `exec` or `reasoning`.
 4. Propose the model with its reason and `histos model <id> --proposed "<model>"`. Claude Code: fast → Haiku 5.5 · exec → Sonnet 5.5 · reasoning → Opus 5.5.
 5. After the human's yes: `histos model <id> --approved "<model>" --authorized`, even on an already approved card.
@@ -70,8 +70,10 @@ histos status | validate | doctor | report | diff <id> | plan diff
 histos plan propose --file <plan.yaml>
 histos add-card <id> --title "..." [--description "..."] [--done-when "..."] [--depends-on ID... --authorized]
 histos link <id> --depends-on ID... --authorized
-histos describe <id> [--text "..."] [--sources PATH...]
+histos link <id> --remove ID... --authorized
+histos describe <id> [--text "..."] [--sources PATH...] [--done-when "..."]
 histos assign <id>... [--worker NAME]
+histos unassign <id>... [--worker NAME]
 histos classify <id>... | --all
 histos model <id>... --proposed "..." [--executor NAME] | --approved "..." --authorized
 histos context <id> [--for-subagent]
@@ -83,4 +85,4 @@ histos guide propose PROJECT.md|ARCHITECTURE.md --file <draft>
 
 `histos <command> --help` for details.
 
-<!-- histos-template-version: 3.5.0 -->
+<!-- histos-template-version: 3.5.2 -->

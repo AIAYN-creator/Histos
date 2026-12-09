@@ -311,6 +311,8 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `config_added` | `init --add-config`, when it added something | `files` |
 | `card_created` | `add-card` | `title`, `depends_on` |
 | `dependency_added` | `link` | `depends_on` |
+| `dependency_removed` | `link --remove` | `depends_on` |
+| `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |
 | `classified` | `classify` (not `--dry-run`) | `tier`, `previous_tier`, `model_cleared` |
