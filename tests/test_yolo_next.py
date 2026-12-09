@@ -1,5 +1,6 @@
 """The yolo state machine and the budget (cod-yolo-runner, part 2)."""
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from conftest import run
@@ -126,6 +127,32 @@ def test_budget_counts_only_since_the_start(vault):
     assert yolo_budget.check({"tokens": 300}, usage) == yolo_budget.EXHAUSTED
     assert yolo_budget.check({"tokens": 1000, "reserve_pct": 80}, usage) == yolo_budget.RESERVE
     assert yolo_budget.check(None, usage) == yolo_budget.OK                      # only unmetered workers
+
+
+def test_a_run_session_counts_only_where_its_workers_ran(vault, tmp_path, monkeypatch):
+    """pru-v400-clis-reales: the budget counted every Claude Code session on the machine -- the
+    conversation supervising the test was 60 % of it. With --run only the repository's and the yolo
+    scratch folders' transcripts count."""
+    import json
+    import tempfile
+    claude = tmp_path / "claude" / "projects"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    scratch = yolo_budget._claude_project(Path(tempfile.gettempdir()).resolve() / "histos-yolo-ab12cd")
+    line = json.dumps({"timestamp": "2026-12-09T10:05:00+01:00", "sessionId": "s",
+                       "message": {"model": "claude-haiku-5-5", "usage": {"input_tokens": 100, "output_tokens": 0}}})
+    for folder in (yolo_budget._claude_project(repo.resolve()), scratch, "C--Users-me-another-project"):
+        (claude / folder).mkdir(parents=True)
+        (claude / folder / "t.jsonl").write_text(line + "\n", encoding="utf-8")
+    (claude / scratch / "subagents").mkdir()
+    (claude / scratch / "subagents" / "a.jsonl").write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setenv("HISTOS_CLAUDE_DIR", str(tmp_path / "claude"))
+    monkeypatch.delenv("HISTOS_TOKEN_LOGS", raising=False)
+
+    everything = yolo_budget.sources_for(vault, None)
+    assert yolo_budget.measure(vault, T0, everything).tokens == 400
+    workers_only = yolo_budget.sources_for(vault, None, run_repo=repo)
+    assert yolo_budget.measure(vault, T0, workers_only).tokens == 300  # not another-project
 
 
 def test_usd_only_with_unpriced_usage_stops(vault):

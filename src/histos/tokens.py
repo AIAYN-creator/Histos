@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Protocol, runtime_checkable
+from typing import Callable, Iterable, Protocol, runtime_checkable
 
 from . import config, events, history
 from .errors import HistosError
@@ -138,25 +138,35 @@ def _extract_usage_counts(usage: dict) -> tuple[int, int, int, int] | None:
 class ClaudeCodeSource:
     """Reads Claude Code JSONL transcripts from `~/.claude/projects/**/*.jsonl` or `HISTOS_CLAUDE_DIR`."""
 
-    def __init__(self, claude_dir: Path | None = None) -> None:
+    def __init__(self, claude_dir: Path | None = None,
+                 project_filter: Callable[[str], bool] | None = None) -> None:
         self._claude_dir = claude_dir
+        # Keeps only some project folders (Claude Code names each after its session's cwd): a yolo
+        # --run session counts its workers' folders, not every Claude Code session on the machine.
+        self._project_filter = project_filter
 
-    def _jsonl_files(self) -> list[Path]:
+    def _projects_dir(self) -> Path | None:
         if self._claude_dir is not None:
             base = self._claude_dir.expanduser()
-            target = base / "projects" if (base / "projects").is_dir() else base
-            return sorted(target.rglob("*.jsonl")) if target.is_dir() else []
-
-        if CLAUDE_DIR_ENV in os.environ:
+        elif CLAUDE_DIR_ENV in os.environ:
             raw = os.environ[CLAUDE_DIR_ENV].strip()
             if not raw:
-                return []
+                return None
             base = Path(raw).expanduser()
-            target = base / "projects" if (base / "projects").is_dir() else base
-            return sorted(target.rglob("*.jsonl")) if target.is_dir() else []
+        else:
+            base = Path.home() / ".claude"
+        target = base / "projects" if (base / "projects").is_dir() else base
+        return target if target.is_dir() else None
 
-        projects_dir = Path.home() / ".claude" / "projects"
-        return sorted(projects_dir.rglob("*.jsonl")) if projects_dir.is_dir() else []
+    def _jsonl_files(self) -> list[Path]:
+        target = self._projects_dir()
+        if target is None:
+            return []
+        files = sorted(target.rglob("*.jsonl"))
+        if self._project_filter is None:
+            return files
+        return [p for p in files if len(p.relative_to(target).parts) > 1
+                and self._project_filter(p.relative_to(target).parts[0])]
 
     def read_records(self) -> list[UsageRecord]:
         records: list[UsageRecord] = []

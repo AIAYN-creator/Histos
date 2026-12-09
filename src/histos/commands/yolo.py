@@ -194,7 +194,7 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
     print(f"  mode: {'--run (Histos runs the workers)' if s.get('run') else 'agent walks it with yolo next'}")
     if s.get("budget"):
         try:
-            sources = yolo_budget.sources_for(vault_root, config.load(vault_root), yolo_ops.worker_sources(s))
+            sources = yolo_ops.budget_sources(vault_root, s)
             u = yolo_budget.measure(vault_root, s["started_at"], sources)
             parts = []
             if s["budget"].get("tokens"):

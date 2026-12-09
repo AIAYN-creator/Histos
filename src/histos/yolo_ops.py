@@ -42,6 +42,12 @@ def cli(vault_root: Path, *argv: str) -> CliResult:
     return CliResult(code or 0, out.getvalue(), err.getvalue())
 
 
+def budget_sources(vault_root: Path, state: dict) -> list:
+    """What a session's budget is measured from: with --run, only where its workers ran."""
+    run_repo = Path(state["repo"]) if state.get("run") and state.get("repo") else None
+    return yolo_budget.sources_for(vault_root, config.load(vault_root), worker_sources(state), run_repo=run_repo)
+
+
 def worker_sources(state: dict) -> list[dict]:
     if not state.get("run"):
         return []
@@ -59,7 +65,7 @@ def budget_level(vault_root: Path, state: dict) -> str:
     key = (str(vault_root), state["session_id"])
     cached = _measured.get(key)
     if cached is None or time.monotonic() - cached[0] >= BUDGET_TTL:
-        sources = yolo_budget.sources_for(vault_root, config.load(vault_root), worker_sources(state))
+        sources = budget_sources(vault_root, state)
         cached = (time.monotonic(), yolo_budget.measure(vault_root, state["started_at"], sources))
         _measured[key] = cached
     return yolo_budget.check(state["budget"], cached[1])
