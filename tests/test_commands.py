@@ -662,4 +662,32 @@ def test_version_matches_the_package(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out.strip() == f"histos {histos.__version__}"
-    assert histos.__version__ == "3.5.0"
+    assert histos.__version__ == "3.5.1"
+
+
+def test_describe_done_when_updates_only_that_field_and_logs_it(tmp_path, monkeypatch):
+    from histos import context, events
+    run(monkeypatch, tmp_path, "init")
+    run(monkeypatch, tmp_path, "add-card", "cap1", "--title", "Intro", "--done-when", "old")
+    _, before_body = frontmatter.read(tmp_path / "content" / "cap1.md")
+
+    assert run(monkeypatch, tmp_path, "describe", "cap1", "--done-when", "  new condition  ") == 0
+
+    meta, body = frontmatter.read(tmp_path / "content" / "cap1.md")
+    assert meta["done_when"] == "new condition" and body == before_body
+    last = events.read(tmp_path)[-1]
+    assert last["event"] == "described" and last["data"]["fields"] == ["done_when"]
+
+
+def test_describe_done_when_refuses_approved_and_empty(tmp_path, monkeypatch):
+    run(monkeypatch, tmp_path, "init")
+    run(monkeypatch, tmp_path, "add-card", "cap1", "--title", "Intro")
+    assert run(monkeypatch, tmp_path, "describe", "cap1", "--done-when", "   ") == 1
+    draft = tmp_path.parent / f"{tmp_path.name}-draft.md"
+    draft.write_text("# Intro" + chr(10) * 2 + "A real draft with enough words." + chr(10), encoding="utf-8")
+    run(monkeypatch, tmp_path, "assign", "cap1", "--worker", "parent")
+    run(monkeypatch, tmp_path, "propose", "cap1", "--file", str(draft))
+    run(monkeypatch, tmp_path, "approve", "cap1")
+    assert run(monkeypatch, tmp_path, "describe", "cap1", "--done-when", "late") == 1
+    assert "done_when" not in frontmatter.read(tmp_path / "content" / "cap1.md")[0] or \
+        frontmatter.read(tmp_path / "content" / "cap1.md")[0]["done_when"] != "late"
