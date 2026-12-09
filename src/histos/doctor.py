@@ -227,6 +227,36 @@ def _check_histos_home(vault_root: Path) -> Finding:
     return Finding("histos_home", "ok", f"$HISTOS_HOME ({home_dir}) is writable and up to date")
 
 
+def _check_workers(vault_root: Path) -> Finding:
+    """~/.histos/workers.json, read only: only a yolo --run session uses it."""
+    from . import workers
+    stray = workers.stray_files(vault_root)
+    if stray:
+        return Finding("workers", "warn",
+                       f"{stray[0].relative_to(vault_root)} is inside the vault: Histos never reads it there",
+                       f"move it to {workers.path()} if it's yours, or delete it")
+    try:
+        registry = workers.load()
+    except canvas.HistosError as e:
+        return Finding("workers", "fail", str(e).splitlines()[0] + " (see histos doctor --json)",
+                       f"fix {workers.path()}")
+    if registry is None:
+        return Finding("workers", "ok", "no workers.json: yolo --run unavailable, everything else unaffected")
+    cfg = config.load(vault_root)
+    allowed = {e.name for e in cfg.executors.allowed} if cfg and cfg.executors.enabled else set()
+    pricing = set((cfg.token_pricing or {}).keys()) if cfg else set()
+    notes = []
+    for w in registry.workers:
+        if w.name not in allowed:
+            notes.append(f"{w.name} isn't in this vault's executors.allowed (it won't run here)")
+        if not w.metered and any(m in pricing for m in w.models):
+            notes.append(f"{w.name} is unmetered but serves a model with a price in token_pricing")
+    summary = ", ".join(f"{w.name} ({'metered' if w.metered else 'unmetered'})" for w in registry.workers)
+    if notes:
+        return Finding("workers", "warn", f"workers: {summary}; " + "; ".join(notes))
+    return Finding("workers", "ok", f"workers: {summary}")
+
+
 def _check_pause() -> Finding:
     paused = pauses.current()
     if paused is not None:
@@ -285,5 +315,6 @@ def diagnose(vault_root: Path) -> DoctorResult:
     findings.append(_check_agent_approvals(vault_root, cards_meta))
     findings.append(_check_project_brief(vault_root, data))
     findings.append(_check_histos_home(vault_root))
+    findings.append(_check_workers(vault_root))
     findings.append(_check_pause())
     return DoctorResult(vault_root=vault_root, findings=findings)
