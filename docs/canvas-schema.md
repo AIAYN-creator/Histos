@@ -313,6 +313,8 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `dependency_added` | `link` | `depends_on` |
 | `dependency_removed` | `link --remove` | `depends_on` |
 | `yolo_committed` | yolo runner, after `gitops.integrate` | `commit`, `branch`, `push_pending` |
+| `worker_started` | yolo runner, `execute_card` | `worker`, `role`, `identity`, `host`, `slot`, `prompt` (size only, never the text) |
+| `worker_finished` | yolo runner, `execute_card` | the same, plus `outcome` (`success`, `failed`, `timeout`), `seconds`, `output` (size), `detail`, `tokens_per_sec` when the worker reports it |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |
