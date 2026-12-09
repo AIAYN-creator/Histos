@@ -296,3 +296,21 @@ def test_windows_dispatch(monkeypatch):
     assert "WinTitle" in cmd_received
     assert "WinMessage" in cmd_received
     assert flags_received == getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def test_the_histos_logo_ships_and_goes_with_the_notification(monkeypatch):
+    logo = notify.logo_path()
+    assert logo is not None and logo.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    notify.set_muted(False)
+    monkeypatch.setattr(notify, "SUPPRESS_IN_TESTS", False)
+    seen = []
+    monkeypatch.setattr(notify, "RUNNER", lambda cmd, *a, **k: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert notify.notify("Histos", "msg") is True
+    assert seen[-1][-1] == str(logo) and "appLogoOverride" in seen[-1][seen[-1].index("-Command") + 1]
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert notify.notify("Histos", "msg") is True
+    assert seen[-1][:3] == ["notify-send", "-i", str(logo)]
