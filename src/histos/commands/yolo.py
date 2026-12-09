@@ -152,7 +152,7 @@ def cmd_yolo_stop(args: argparse.Namespace) -> int:
 def _running_workers(vault_root: Path, since: str) -> list[str]:
     open_runs: dict[tuple, dict] = {}
     for e in events.read(vault_root):
-        if e.get("ts", "") < since or e.get("event") not in ("worker_started", "worker_finished"):
+        if not events.at_or_after(e.get("ts"), since) or e.get("event") not in ("worker_started", "worker_finished"):
             continue
         d = e.get("data") or {}
         key = (e.get("card"), d.get("identity"))

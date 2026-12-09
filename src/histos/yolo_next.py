@@ -39,7 +39,7 @@ def _ordered(vault_root: Path, data: dict) -> list[str]:
 
 def rejections(log: list[dict], card_id: str, since: str) -> int:
     return sum(1 for e in log if e.get("card") == card_id and e.get("event") == "rejected"
-               and e.get("ts", "") >= since
+               and events.at_or_after(e.get("ts"), since)
                and str((e.get("data") or {}).get("rejected_by", "")).startswith(operations.AGENT_PREFIX))
 
 

@@ -135,3 +135,13 @@ def test_usd_only_with_unpriced_usage_stops(vault):
     assert usage.unpriced
     assert yolo_budget.check({"usd": 100}, usage) == yolo_budget.EXHAUSTED
     assert yolo_budget.check({"usd": 100, "tokens": 1000}, usage) == yolo_budget.OK
+
+
+def test_session_times_compare_as_times_not_text():
+    """Events are in UTC (Z), the state in local time: 18:30Z is after 19:00+01:00."""
+    from histos import contract, events
+    since = "2026-12-09T19:00:00+01:00"
+    assert events.at_or_after("2026-12-09T18:30:00.000Z", since)
+    assert not events.at_or_after("2026-12-09T17:59:59.000Z", since)
+    log = [{"event": "output_rejected", "card": "x", "ts": "2026-12-09T18:30:00.000Z", "data": {"role": "builder"}}]
+    assert contract.attempts_used(log, "x", since=since) == 1

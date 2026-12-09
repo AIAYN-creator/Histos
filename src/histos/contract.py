@@ -102,7 +102,7 @@ def attempts_used(log: Iterable[dict], card_id: str, role: str = "builder", sinc
     resets = {"builder": ("rejected", "retry"), "reviewer": ("proposed",)}[role]
     used = 0
     for e in log:
-        if e.get("card") != card_id or (since and e.get("ts", "") < since):
+        if e.get("card") != card_id or not events.at_or_after(e.get("ts"), since):
             continue
         name, data = e.get("event"), e.get("data") or {}
         if name in resets:
