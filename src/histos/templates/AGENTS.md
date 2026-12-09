@@ -63,6 +63,12 @@ Every `done_when` must be checkable. No tiers in the plan. After a rejection, `p
 
 **Before the human leaves (AFK):** classify the queue, propose models, get them approved in one go (`histos model id1 id2 ... --approved "<model>" --authorized`), and remind them to run `histos pause`. While away, work only cards with an approved model; a reclassified card loses its model, so leave it.
 
+## Yolo
+
+Only the human starts a yolo session (`histos yolo start`); never start, resume or stop one yourself. Inside one:
+- **Walking it with the human's identities:** ask `histos yolo next --as <id>` for the one next action and do just that. A builder that can't finish its card sets it aside with `histos yolo park <id> --as <id> --reason "..."`. A reviewer decides with `histos yolo review <id> --reviewer <id> --approve`, or `--reject --feedback "..."`; never review a card you built.
+- **Run by Histos** (`HISTOS_YOLO=1` in your environment): Histos commits, proposes and integrates. Don't run git or histos, don't touch the vault, and end your answer with `## Output` as the prompt says.
+
 ## Commands
 
 ```
