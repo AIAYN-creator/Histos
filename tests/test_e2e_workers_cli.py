@@ -107,7 +107,7 @@ def test_without_workers_json_nothing_changes(initialized_vault, tmp_path, monke
 
 
 def test_no_vault_file_keeps_a_command(setup):
-    vault, _, bin_dir = setup
+    vault, home, bin_dir = setup
     adapters = {}
     cli_adapter.register(adapters)
     registry = workers.load()
@@ -115,8 +115,10 @@ def test_no_vault_file_keeps_a_command(setup):
         execution.execute_card(vault, "cod-a", "builder", registry.find(name), "p", vault,
                                identity=f"{name}:build:1", adapters=adapters)
     needles = [str(bin_dir), sys.executable, str(bin_dir).replace("\\", "/"), sys.executable.replace("\\", "/")]
+    needles += [json.dumps(n)[1:-1] for n in needles]  # as a JSON file would write them (escaped '\')
+    outside = (Path(home), Path(bin_dir))  # the fixture puts them in tmp_path, which is the vault too
     for path in Path(vault).rglob("*"):
-        if path.is_file():
+        if path.is_file() and not any(path.is_relative_to(d) for d in outside):
             text = path.read_text(encoding="utf-8", errors="replace")
             assert not any(n in text for n in needles), path
 
