@@ -18,6 +18,8 @@ The rules in [`AGENTS.md`](../src/histos/templates/AGENTS.md) — never write to
 2. **It's tool-level, not OS-level.** The agent and the CLI run as the same OS user, so an agent that ignores its instructions *can* run `histos approve` itself. The human-in-the-loop review is the real filter, by design.
 3. **`describe --sources` doesn't require authorization**, by design (it's [`AGENTS.md`](../src/histos/templates/AGENTS.md)'s "no permission needed" list) — so a misdirected agent could register a sensitive file as a "source" and read it through `histos context`. Closing it would mean requiring authorization for `describe --sources`, a workflow change bigger than a security patch.
 
+**Workers live outside the vault.** The commands a yolo `--run` session may execute come only from `~/.histos/workers.json`, which the human writes. No vault file can declare a command, so opening someone else's vault never runs anything. `unmetered` is the human's statement that a worker spends no quota (an open model on their own hardware); Histos doesn't verify it.
+
 **Git in yolo mode.** Outside a yolo session Histos never runs git. Inside one, only `src/histos/gitops.py` does, with an argument list and never a shell, limited to `rev-parse`, `status`, `switch`, `branch`, `merge`, `merge-base`, `commit`, `add`, `push` and `log`, and refusing `--force` and `branch -D`. Before every integration, commit or push it checks that the active branch belongs to the session, never `main`/`master`. Workers never run git: when one returns, Histos checks that the branch and `HEAD` are where it left them, and a worker that committed or switched branches has its attempt counted as failed. That is a check, not a sandbox: the worker runs as your OS user (limit 2).
 
 ## Why this is enough

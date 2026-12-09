@@ -334,6 +334,24 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
 
 **Reliability:** a session's events are appended in one write with `fsync`. If the machine dies mid-line, the cut-off last line is ignored and `validate` warns about it; any other broken line is a `validate` error. If recording fails (a full disk), the command warns and still succeeds: the vault change already happened.
 
+**`~/.histos/workers.json`** (v4.0, [`histos-workers.schema.json`](../src/histos/schema/histos-workers.schema.json)): how *this machine* runs each worker in a `histos yolo start --run` session. Outside such a session only `histos doctor` reads it. It lives in `HISTOS_HOME`, never in a vault: a `workers.json` inside a vault is never read, and `doctor` flags it. Only the human writes it.
+
+```json
+{"version": 1, "workers": [
+  {"name": "claude-cli", "type": "cli-headless", "command": ["claude", "-p"],
+   "models": ["Opus 5.5", "Sonnet 5.5"], "max_concurrency": 1, "timeout_sec": 3600,
+   "host": "laptop", "token_source": {"kind": "claude-code"}}
+]}
+```
+
+- **`name`:** matches an entry of the vault's `executors.allowed`. Two keys are needed: this file says *how*, and the vault says *whether*. A worker the vault doesn't allow never runs there.
+- **`type`:** `cli-headless` in 4.0; `openai-http` arrives in 4.1.
+- **`command`:** an argument list, never a shell line.
+- **`models`:** the `approved_model`s the worker serves. They are compared through `model_aliases`, so "Claude Opus 5.5" matches "Opus 5.5".
+- **`max_concurrency`, `timeout_sec`, `host`:** the yolo queue groups by `host`.
+- **`token_source`:** how the token budget measures the worker. Either `{"kind": "claude-code"}`, `{"kind": "generic-jsonl", "paths": [...]}` or `{"kind": "unmetered", "reason": "..."}`. Use `unmetered` only for open models on your own hardware, which spend no quota: that worker's work doesn't count against the budget and shows as unmeasured. A worker with no way to be measured can't run.
+- **Review:** a card is reviewed by a worker serving *another* model when the vault allows one, and otherwise by the builder's own worker in a separate session.
+
 **The rest of `.histos/`:** `yolo.json` is the running yolo session's state (v4.0, [`histos-yolo.schema.json`](../src/histos/schema/histos-yolo.schema.json)): who started it (always `human`), its branch (never `main` or `master`; each card is built on its own local branch `<branch>-cards/<card>`, deleted once integrated), `push_pending` when the last push of that branch failed, the identities the human declared for each role (`orchestrator`, `builder`, `reviewer`; one identity, one role) and, per card, the builders that worked on it. Only Histos commands write it. `vault.json` holds the vault's id (a UUID, so its history stays recognizable if the folder moves) `colors.json` each card's color as of the last recorded command (how changes made in Obsidian are noticed), and `critical-path.json` the arrows Histos painted (see "Edges" above). Outside the vault, `~/.histos/vaults.json` lists every vault that recorded an event, so later versions can learn from all your projects without asking where they are; set `HISTOS_HOME` to keep it somewhere else. Next to it, `~/.histos/pauses.jsonl` records `histos pause` (`{"event": "pause", "ts": ...}`) and the decision that ended it (`{"event": "resume", "ts": ..., "by": "approve"}`): one pause per person, for every vault, so review time can leave out the hours you were away.
 
 If you keep a vault in git, commit `.histos/` with it — it's the project's history.
