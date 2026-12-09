@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,11 +49,20 @@ def worker_sources(state: dict) -> list[dict]:
     return [w.token_source for w in registry.workers if w.metered] if registry else []
 
 
+BUDGET_TTL = 30.0  # seconds: reading every transcript on every turn would be slow
+_measured: dict[tuple, tuple[float, yolo_budget.Usage]] = {}
+
+
 def budget_level(vault_root: Path, state: dict) -> str:
     if not state.get("budget"):
         return yolo_budget.OK
-    sources = yolo_budget.sources_for(vault_root, config.load(vault_root), worker_sources(state))
-    return yolo_budget.check(state["budget"], yolo_budget.measure(vault_root, state["started_at"], sources))
+    key = (str(vault_root), state["session_id"])
+    cached = _measured.get(key)
+    if cached is None or time.monotonic() - cached[0] >= BUDGET_TTL:
+        sources = yolo_budget.sources_for(vault_root, config.load(vault_root), worker_sources(state))
+        cached = (time.monotonic(), yolo_budget.measure(vault_root, state["started_at"], sources))
+        _measured[key] = cached
+    return yolo_budget.check(state["budget"], cached[1])
 
 
 def _set_backlog(vault_root: Path, data: dict, card_id: str, note: str) -> None:
