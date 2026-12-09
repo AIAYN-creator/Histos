@@ -35,7 +35,7 @@ Ideas for later versions, none committed yet — roughly from most to least like
 
 ## Shipped
 
-### v4.0.0 ([CHANGELOG](../CHANGELOG.md))
+### v4.0.0 ([CHANGELOG](../CHANGELOG.md#400---2026-12-09))
 
 Yolo mode: unattended work from backlog to a branch ready to merge. A major version because it changes the trust model: for the first time someone other than the human approves.
 

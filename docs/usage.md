@@ -270,7 +270,7 @@ Yolo (v4.0) lets agents build *and* review the whole backlog without you, on a s
 There are two ways to run it, and only the second needs anything installed:
 
 - **Your agent session walks it** (no `--run`). Start the session in your terminal declaring its identities, then tell your usual agent (Claude Code, Antigravity…) to work in yolo. It asks `histos yolo next --as <id>` for the one next action and hands cards to its builder and reviewer subagents; reviewers decide with `histos yolo review`. The session has to stay open.
-- **Histos walks it** (`--run`). Histos runs headless CLI workers itself, one process per card, so you can close everything and leave it overnight. That needs each CLI installed and signed in on this machine (Claude Code's `claude`, for instance — the same subscription as the desktop app).
+- **Histos walks it** (`--run`). Histos runs headless CLI workers itself, one process per card, so you can close everything and leave it overnight. That needs each CLI installed and signed in on this machine (Claude Code's `claude`, for instance — the same subscription as the desktop app). Gemini with a personal Google account now goes through Antigravity CLI (`agy`), whose print mode takes the prompt as an argument rather than on stdin; it needs a small wrapper that isn't part of v4.0 yet.
 
 ### 1. Tell Histos how to run each worker
 
