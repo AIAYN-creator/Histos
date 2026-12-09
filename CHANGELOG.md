@@ -2,6 +2,12 @@
 
 All notable changes to Histos. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each released version has its [GitHub Release](https://github.com/AIAYN-creator/Histos/releases) with the desktop app attached.
 
+## [3.5.3] - 2026-12-09
+
+### Fixed
+
+- **Desktop notifications show the Histos logo.** On Windows they used the legacy text-only template, so the toast showed the name alone. They now use the modern template with the Histos mark beside the text. On Linux, `notify-send` gets the same icon. The mark ships inside the package (`histos/assets/histos-mark.png`) and in the desktop app. macOS can't set an icon through `osascript`, so it is unchanged.
+
 ## [3.5.2] - 2026-12-09
 
 ### Added
@@ -250,6 +256,7 @@ Found in the v3 audit (dependency scan, static analysis, manual review of every 
 
 First version: the formal `.canvas` schema, card frontmatter, the CLI (`init`, `add-card`, `link`, `describe`, `assign`, `context`, `propose`, `diff`, `approve`, `reject`, `status`, `validate`) and the agent instructions (`AGENTS.md`/`CLAUDE.md`).
 
+[3.5.3]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.3
 [3.5.2]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.2
 [3.5.1]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.1
 [3.5.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.0
