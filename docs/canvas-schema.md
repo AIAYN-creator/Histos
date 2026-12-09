@@ -315,6 +315,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `yolo_committed` | yolo runner, after `gitops.integrate` | `commit`, `branch`, `push_pending` |
 | `worker_started` | yolo runner, `execute_card` | `worker`, `role`, `identity`, `host`, `slot`, `prompt` (size only, never the text) |
 | `worker_finished` | yolo runner, `execute_card` | the same, plus `outcome` (`success`, `failed`, `timeout`), `seconds`, `output` (size), `detail`, `tokens_per_sec` when the worker reports it |
+| `output_rejected` | yolo runner, when a worker's output breaks the contract | `role`, `identity`, `reason` (`no_output_section`, `several_output_sections`, `empty`, `too_large`, `bad_verdict`, `missing_feedback`); never the output itself |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |
@@ -352,6 +353,7 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
 - **`models`:** the `approved_model`s the worker serves. They are compared through `model_aliases`, so "Claude Opus 5.5" matches "Opus 5.5".
 - **`max_concurrency`, `timeout_sec`, `host`:** the yolo queue groups by `host`.
 - **`token_source`:** how the token budget measures the worker. Either `{"kind": "claude-code"}`, `{"kind": "generic-jsonl", "paths": [...]}` or `{"kind": "unmetered", "reason": "..."}`. Use `unmetered` only for open models on your own hardware, which spend no quota: that worker's work doesn't count against the budget and shows as unmeasured. A worker with no way to be measured can't run.
+- **Output contract:** Histos never interprets a worker's free text. An output only counts if it has exactly one line reading `## Output`; anything before it is ignored. After it, a builder writes the proposal draft, which goes to `propose` and its evals. A reviewer writes `verdict: approve`, or `verdict: reject` followed by a `feedback:` line and the text. Anything else is refused and uses up an attempt. A builder has 3 attempts, counted from `events.jsonl`: failed or timed-out runs, refused outputs and proposals refused by the evals. The human's `reject` or `retry` gives 3 new ones. A reviewer's attempts start again with each proposal.
 - **Concurrency:** each worker runs at most `max_concurrency` cards at a time, and that is the only per-machine limit: two workers on the same host run side by side. Only one card that changes the repository (`cod-`, `pru-`, `rel-`) runs at a time, because there is a single working tree. `dec-` and `doc-` cards and reviews don't take that slot.
 - **Review:** a card is reviewed by a worker serving *another* model when the vault allows one, and otherwise by the builder's own worker in a separate session.
 
