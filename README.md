@@ -59,6 +59,8 @@ Because the agent can only propose, you can leave it working through a queue and
 
 How much of this is enforced and how much is a rule the agent follows: [docs/trust-model.md](docs/trust-model.md).
 
+**Yolo mode (v4.0)** goes further when you want it to: you start a session in your terminal and agents build *and* review the whole backlog — the reviewer always a different identity, on another model when there is one — on a separate `yolo` branch, until the backlog is empty or a token budget runs out. Nothing lands on `main`: you read what yolo did and open one pull request. Either your usual agent session walks the loop, or `histos yolo start --run` runs headless CLI workers itself. See [Yolo mode](docs/usage.md#yolo-mode).
+
 ## Quick start
 
 ```bash
@@ -114,7 +116,9 @@ The canvas only holds the map — the content lives in `content/<id>.md`, with i
 | **v3.3** | ✅ shipped | project metrics and a final report with a Gantt chart and a PERT; archiving finished work |
 | **v3.4** | ✅ shipped | token cost per card, "waiting for you" notifications, `histos undo`, the desktop app catches up |
 | **v3.5** | ✅ shipped | other model providers (`--executor`), opt-in per vault with free-tier privacy warnings, measured like any other model |
-| **v4.0** | 🔧 next | yolo mode: agents build *and* review the whole backlog, on a separate branch, until a token budget runs out |
+| **v4.0** | ✅ shipped | yolo mode: agents build *and* review the whole backlog, on a separate branch, until a token budget runs out |
+| **v4.1** | 🔧 next | workers over HTTP: an open model on another machine (Ollama, llama-server) works the queue |
+| **v4.2** | 📋 planned | a phone or email notification when a yolo session stops, with what to look at |
 
 Details and the ideas beyond: [docs/roadmap.md](docs/roadmap.md).
 

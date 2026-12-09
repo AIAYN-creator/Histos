@@ -4,24 +4,20 @@ What's coming, what shipped, and the ideas and questions behind it. Every releas
 
 ## Next
 
-### v4.0: yolo mode
+### v4.1: workers over HTTP
 
-Unattended work from backlog to merged-ready branch. It's a major version because it changes the trust model: for the first time someone other than the human approves.
+Workers that aren't a CLI on this machine: an `openai-http` adapter for Ollama or llama-server on another computer (a Linux box reached over Tailscale), so an open model on your own hardware can work the queue all night. The design is open in `dec-http-worker`: the request format, `AGENTS.md` as an immutable system message so the server's KV cache is reused, and a unified-diff contract for code cards, since a remote model can't write to the repository directly.
 
-Histos still doesn't launch agents: yolo is a state machine on disk (`.histos/yolo.json`, plus `yolo_*` events in `events.jsonl`). The human starts it, then tells their agent session to work in yolo; the orchestrator asks `histos yolo next` for the one next action (`build`, `review`, `wait` or `stop`) and hands cards to its builder and reviewer subagents.
+### v4.2: end-of-session notifications
 
-- **Only a human starts it**, typing `histos yolo start` (or `histos yolo resume`) in an interactive terminal: both require a TTY and typing the vault's name, so an agent session can't start one by accident. At start the human fixes the role identities, the authorized model per tier, the code repository and the budget. No agent can start, resume or authorize a yolo session. Outside an active session the v3 rules are unchanged: no agent runs `approve`, `reject`, `retry`, `accept-edit`, `guide approve/reject` or `plan approve/reject`. It stays on until the backlog is empty, with no card or round limits — decision (`dec-`) cards included: yolo builds and approves them like any other, and lists them apart so the human reads them before merging.
-- **Three roles**, each with its own identity:
-  - an orchestrator assigns eligible backlog cards, runs `classify` and picks models within the configuration the human authorized when starting yolo; it never writes proposals nor approves or rejects;
-  - a builder writes the code or content and runs `histos propose` once the deterministic evals pass; it can never approve or reject;
-  - a reviewer judges each proposal on its own (`histos diff` plus the code and tests on the `yolo` branch) and approves or rejects it with feedback.
-- **The builder never reviews its own card**, enforced in code with no `--force` and no bypass. An agent's approval or rejection needs an active yolo session on disk started by the human, a declared reviewer identity, a reviewer different from the card's builder and from any orchestrator that acted on it, and passing evals with `content/` untouched. Otherwise Histos fails with an error.
-- **Every approval says who made it:** `approved_by: human` or `approved_by: agent:<reviewer-id>` in the card's frontmatter and in the `approved`/`rejected` events (cards approved before v4.0 count as human). `status` and `report` single out the cards an agent approved, so the human sees what yolo closed before merging, and `histos undo` keeps refusing to revert any decision, yolo's included.
-- **Never on `main`:** approved work lands on a parallel `yolo` branch of the project's code repository (configurable, but never `main` or `master`). Each card is built on its own local `yolo/<card>` branch: the reviewer reviews its diff against `yolo`, an approval merges it into `yolo` with `--no-ff` and the card's trailers, pushes `yolo` and deletes the card branch locally; a rejection keeps it for the next attempt. Card branches are never pushed. Before every merge, commit or push Histos checks the current branch and stops the session if it's `main`, `master` or not one of the session's. Yolo never merges into `main` nor opens a pull request: the human opens one `yolo` → `main` pull request, and can revert a single card's merge commit before merging.
-- **A token budget** (tokens and/or USD) is the stop condition, so a finished project never comes with an empty quota. It's measured by v3.4's token accounting over the whole session, orchestrator and reviewer included; at 90 % (configurable reserve) no new card is started, at 100 % the session stops. With no readable token source yolo refuses to start, and usage of a model without a price stops a USD-only budget rather than counting as free.
-- **Iteration is the point:** failing evals don't stop the loop. A card is parked for the human, and the loop moves on, when it exhausts its three eval attempts, gets rejected three times, or needs a change to a guide, the config, the evals or the plan.
-- **Resumable** after a dropped connection or a dead battery: the yolo state lives on disk, `histos yolo resume` picks up where it stopped, and cards left In progress are recovered with `--takeover` — every identity that ever built a card stays barred from reviewing it. Uncommitted work on a card branch stops the resume for the human to decide.
-- **Off limits:** no yolo role touches `PROJECT.md` or `ARCHITECTURE.md` (a card that needs a guide change is parked for the human), `histos.config.yaml`, `evals/`, `.histos/` outside Histos's own commands (`events.jsonl` stays append-only), or the plan and its dependencies beyond what the human approved.
+For leaving the loop running overnight: if it stops at 1 a.m., hear about it then, not at breakfast. Planned, not built.
+
+- **One trigger: the `yolo_stopped` event**, which already exists. The loop sends nothing itself; one `dispatch(summary)` reacts to the event, for every real stop reason: `backlog_empty`, `budget`, `human`, `branch_guard`. A card that gets blocked or runs out of attempts doesn't stop the loop — it's parked and the loop moves on — so it goes in the summary, not in the reason. New: an unexpected exception in the loop itself, recorded as `fatal_error` before the process exits, so it gets a notification too.
+- **No spam:** only when the whole session stops, never per retry or parked card. Possibly one extra alert when three cards in a row get parked, since a loop parking everything is spending budget for nothing.
+- **Settings in `~/.histos/notify.json`**, outside the vault and the repository like `workers.json`, so someone else's vault can't plant a webhook. The file already holds the desktop notifications' mute; it gains a `channels` list. Secrets (a Gmail app password, a Telegram bot token) are never stored in it: it names the environment variable that holds them.
+- **Channels, Python's standard library only:** [ntfy](https://ntfy.sh) for a phone push with no account (anyone who knows a public topic's name can read it, so use a long random topic or a self-hosted ntfy; `detail: "minimal"` sends only the reason and the counts); Gmail over SMTP for a longer, searchable summary; Telegram.
+- **Never breaks the session:** with no network, the notification fails quietly, `notify_failed` goes into `events.jsonl`, and neither the state nor git is touched. A 10-second timeout per channel.
+- **Readable in ten seconds from a phone:** the stop reason and branch; cards integrated, parked and pending; total time and tokens against the budget; and for the last failed card, its id, outcome, `detail` and the last 15 lines of its output. `events.jsonl` never stores a worker's output, on purpose, so v4.2 would keep that tail in a local `.histos/yolo/last-failure.txt`, overwritten each time.
 
 ## Future directions
 
@@ -38,6 +34,20 @@ Ideas for later versions, none committed yet — roughly from most to least like
 - Still open from earlier versions: git as an optional history backend for the content, calendar/date-based scheduling, pulling external context automatically (e.g. Overleaf's `.tex` via its Git integration), `content/` subfolder conventions, and a translated desktop app.
 
 ## Shipped
+
+### v4.0.0 ([CHANGELOG](../CHANGELOG.md))
+
+Yolo mode: unattended work from backlog to a branch ready to merge. A major version because it changes the trust model: for the first time someone other than the human approves.
+
+- **Two ways to run it.** `histos yolo start --run`: Histos itself walks the loop and runs workers — headless CLIs such as `claude -p` — so no agent session has to stay open. Without `--run`: you tell your usual agent session (Claude Code, Antigravity…) to work in yolo, and its orchestrator asks `histos yolo next` for the one next action (`build`, `review`, `wait` or `stop`) and hands cards to builder and reviewer subagents. No headless CLI needed.
+- **Only a human starts it**, in an interactive terminal, typing the vault's name (`yolo start`, `yolo resume`); `yolo stop` needs no terminal. The human fixes the repository, the budget and the authorized model per tier. Outside a session the v3 rules are unchanged.
+- **Two keys for every worker:** `~/.histos/workers.json`, written by the human outside any vault, says *how* a worker runs (an argument list, never a shell line); the vault's `executors.allowed` says *whether* it may. No vault can declare a command. A worker whose tokens can't be measured is refused, unless the human marks it `unmetered` with a reason (an open model on their own hardware).
+- **The builder never reviews its own card**, enforced in code: every identity that ever built a card is barred from reviewing it, and with `--run` the review goes to a worker on *another* model whenever one is allowed — if it's busy, the review waits for it. Every approval says who made it (`approved_by: human` or `agent:<reviewer>`), and `status` lists the decision (`dec-`) cards an agent approved so the human reads them before merging.
+- **An output contract.** A worker's answer must end with `## Output` and the proposal (or, for a reviewer, a `verdict:`); anything else is recorded as `output_rejected` and spends one of the card's three attempts. Three spent attempts or three rejections park the card for the human, and the loop moves on.
+- **Never on `main`.** Each code card is built on a local `<branch>-cards/<card>` branch (git can't hold `yolo` and `yolo/<card>` at once), reviewed against its diff, merged into the session branch with `--no-ff` and the card's trailers, and pushed; card branches are never pushed. Only `src/histos/gitops.py` runs git, from an allowlist, checking the active branch before every merge, commit or push. One code card owns the working tree at a time; decision and doc cards and reviews run in parallel, the former in an empty scratch folder. Yolo never touches `main` nor opens a pull request: the human opens one `yolo` → `main`, and can revert a single card's merge commit.
+- **A token budget** is the stop condition: at 90 % no new card starts, at 100 % the session stops. Usage is measured from the workers' own logs; a model without a price stops a USD-only budget rather than counting as free.
+- **Stops cleanly, resumes anywhere.** One Ctrl+C lets running workers finish; a second kills them with their child processes. `yolo resume` picks up a stopped or cut session, never discards uncommitted work (it stops for the human instead), hands half-built cards to a fresh builder and retries a pending push.
+- **Tested with real processes:** Python scripts as workers on two hosts, interruptions, invalid output and budget stops, with `main` checked untouched in every scenario.
 
 ### v3.5.0 ([CHANGELOG](../CHANGELOG.md#350---2026-11-26))
 
@@ -128,6 +138,7 @@ Model routing by tier, subagents with an isolated context, and deterministic eva
 
 - **How much signal the tier heuristics can get from one-line card descriptions.** The calibration shows a reasonable split with visible misses; richer descriptions help, and calibrating from real outcomes (metrics shipped in [v3.3.0](#v330-changelog)) is the likely next step.
 - **Project brief format — mostly resolved:** `PROJECT.md` (what) and `ARCHITECTURE.md` (how) change only through `histos guide`, and since v3.1 `PROJECT.md` has a required structure; whether `ARCHITECTURE.md` needs one too is still open.
+- **Answering `/resume` from a phone** (Telegram, after v4.2's notifications). Today `yolo start` and `yolo resume` need a terminal and the vault's name, precisely so that nothing but the human at their machine can start yolo; a remote `/resume` would break that, so it first needs a way to authenticate the human (a one-time code, say).
 - **Folder structure — partially resolved:** cards live in `content/<id>.md` (see [canvas-schema.md](canvas-schema.md)); additional subfolders like `content/drafts/` remain open.
 
 ## Scope and prior art
