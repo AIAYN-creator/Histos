@@ -39,7 +39,7 @@ HOME_ENV = "HISTOS_HOME"
 ACTORS = ("agent", "human")
 EVENTS = frozenset({
     "vault_created", "config_added",
-    "card_created", "dependency_added", "described", "assigned",
+    "card_created", "dependency_added", "dependency_removed", "described", "assigned", "unassigned",
     "classified", "model_proposed", "model_approved", "model_cleared",
     "executor_proposed", "executor_approved", "executor_cleared",
     "proposed", "proposal_refused", "approved", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done",

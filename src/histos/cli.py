@@ -15,6 +15,7 @@ from .commands.board import (
     cmd_doctor,
     cmd_init,
     cmd_link,
+    cmd_unassign,
     cmd_pause,
     cmd_status,
     cmd_undo,
@@ -59,14 +60,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_add_card)
 
-    p = sub.add_parser("link", help="adds dependencies to an already existing card")
+    p = sub.add_parser("link", help="adds (or with --remove takes away) dependencies of an existing card")
     p.add_argument("id")
-    p.add_argument("--depends-on", nargs="+", required=True, metavar="ID")
+    p.add_argument("--depends-on", nargs="+", default=None, metavar="ID")
+    p.add_argument("--remove", nargs="+", default=None, metavar="ID",
+                   help="dependencies to take away (not on an Approved card, unless the dependency isn't Approved)")
     p.add_argument(
         "--authorized", action="store_true",
         help="confirms a human authorized touching the dependency graph",
     )
     p.set_defaults(func=cmd_link)
+
+    p = sub.add_parser("unassign", help="(agent) lets go of your In progress card: back to Backlog")
+    p.add_argument("ids", nargs="+", metavar="ID")
+    p.add_argument("--worker", default=None, help="who holds it (default: parent)")
+    p.add_argument("--takeover", action="store_true", help="let go of another worker's card (only if the human says so)")
+    p.set_defaults(func=cmd_unassign)
 
     p = sub.add_parser("assign", help="moves one or more cards to In progress")
     p.add_argument("ids", nargs="+", metavar="ID")
