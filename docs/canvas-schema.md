@@ -348,7 +348,7 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
 
 - **`name`:** matches an entry of the vault's `executors.allowed`. Two keys are needed: this file says *how*, and the vault says *whether*. A worker the vault doesn't allow never runs there.
 - **`type`:** `cli-headless` in 4.0; `openai-http` arrives in 4.1.
-- **`command`:** an argument list, never a shell line.
+- **`command`:** an argument list, never a shell line. A `cli-headless` worker gets the card's context through stdin, never in its arguments, with `HISTOS_YOLO=1` in its environment. Past `timeout_sec`, it is killed along with its children. On Windows, when the executable is a `.cmd` or `.bat` shim (what npm installs), arguments carrying `cmd` metacharacters (`& | < > ^ % "`) are refused.
 - **`models`:** the `approved_model`s the worker serves. They are compared through `model_aliases`, so "Claude Opus 5.5" matches "Opus 5.5".
 - **`max_concurrency`, `timeout_sec`, `host`:** the yolo queue groups by `host`.
 - **`token_source`:** how the token budget measures the worker. Either `{"kind": "claude-code"}`, `{"kind": "generic-jsonl", "paths": [...]}` or `{"kind": "unmetered", "reason": "..."}`. Use `unmetered` only for open models on your own hardware, which spend no quota: that worker's work doesn't count against the budget and shows as unmeasured. A worker with no way to be measured can't run.
