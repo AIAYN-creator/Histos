@@ -15,6 +15,7 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,8 @@ CMD_METACHARACTERS = set('&|<>^%"\r\n')
 _AFTER_KILL_SECONDS = 5
 
 POPEN = subprocess.Popen  # tests swap it to check how processes are started
+LIVE: set = set()  # processes running right now, so a second Ctrl+C can kill them all
+_LIVE_LOCK = threading.Lock()
 
 
 class CliAdapter:
@@ -59,6 +62,8 @@ class CliAdapter:
             return Run(Outcome.FAILED, detail=f"can't start {argv[0]}: {e}")
 
         data = prompt.encode("utf-8")
+        with _LIVE_LOCK:
+            LIVE.add(proc)
         try:
             out, err = proc.communicate(input=data, timeout=worker.timeout_sec)
         except subprocess.TimeoutExpired:
@@ -68,9 +73,14 @@ class CliAdapter:
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 out, err = b"", b""
             text, _ = _decode(out)
+            _forget(proc)
             return Run(Outcome.TIMEOUT, text, round(time.monotonic() - start, 3),
                        f"ran past {worker.timeout_sec} s; killed with its children")
 
+        except BaseException:
+            _forget(proc)
+            raise
+        _forget(proc)
         seconds = round(time.monotonic() - start, 3)
         text, cut = _decode(out)
         note = f"output cut at {MAX_OUTPUT_BYTES // (1024 * 1024)} MB" if cut else ""
@@ -108,6 +118,20 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         proc.kill()
     except OSError:
         pass
+
+
+def _forget(proc) -> None:
+    with _LIVE_LOCK:
+        LIVE.discard(proc)
+
+
+def kill_all() -> int:
+    """Kills every worker process still running, with its children. Returns how many."""
+    with _LIVE_LOCK:
+        procs = list(LIVE)
+    for proc in procs:
+        _kill_tree(proc)
+    return len(procs)
 
 
 def register(adapters: dict | None = None) -> None:
