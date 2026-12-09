@@ -34,12 +34,35 @@ def test_review_verdicts():
     assert v.approve is False and v.feedback == "Add the missing test.\nAnd a doc line."
 
 
+@pytest.mark.parametrize("output", [
+    "## Output\nVerdict: Approve",
+    "## Output\n`verdict: approve`",
+    "## Output\n**Verdict:** approve",
+    "## Output\n- verdict: approved.",
+    "## Output\n### Review\n> verdict: approve\nLooks great: the tests cover accents and empty input.",
+])
+def test_real_reviewers_decorate_the_verdict(output):
+    """pru-v400-clis-reales: Haiku's reviews were refused 7 times in a row over markdown alone."""
+    assert parse_review(NOISE + output).approve is True
+
+
+@pytest.mark.parametrize("output", [
+    "## Output\nverdict: reject\nfeedback: add the empty-input test.",
+    "## Output\n**Verdict: REJECT**\n\n**Feedback:**\nadd the empty-input test.",
+    "## Output\n`verdict: reject`\nadd the empty-input test.",
+])
+def test_a_rejection_keeps_its_feedback_however_it_is_written(output):
+    v = parse_review(output)
+    assert v.approve is False and v.feedback == "add the empty-input test."
+
+
 @pytest.mark.parametrize("output, reason", [
     ("## Output\nverdict: reject\n", "missing_feedback"),
     ("## Output\nverdict: reject\nfeedback:\n  \n", "missing_feedback"),
+    ("## Output\n**Verdict: reject**\n**Feedback:**\n", "missing_feedback"),
     ("## Output\nverdict: maybe", "bad_verdict"),
-    ("## Output\nVerdict: Approve", "bad_verdict"),
-    ("## Output\nverdict: approve\nlooks great!", "bad_verdict"),
+    ("## Output\nI'd say verdict: approve here", "bad_verdict"),
+    ("## Output\nverdict: approve\nverdict: reject\nfeedback: no", "bad_verdict"),
     ("verdict: approve", "no_output_section"),
 ])
 def test_broken_verdicts_are_refused(output, reason):

@@ -1,6 +1,6 @@
 """The output contract of a worker (cod-output-contract). Histos never interprets a worker's free
 text: an output only counts if it carries exactly one `## Output` line, and what follows has a
-strict shape.
+fixed shape -- read with tolerance for the markdown real models wrap it in.
 
 Builder: everything after `## Output` is the proposal draft (markdown), handed to `propose`, which
 runs the evals as always. Reviewer: `verdict: approve`, or `verdict: reject` + `feedback:` and text.
@@ -22,7 +22,7 @@ HEADING = "## Output"
 MAX_DRAFT_BYTES = 200 * 1024
 MAX_ATTEMPTS = 3
 DRAFTS_DIR = Path(events.LOG_DIR) / "yolo" / "drafts"
-_VERDICT = re.compile(r"verdict: (approve|reject)")
+_VERDICT = re.compile(r"verdict\s*:\s*[*_`]*\s*(approve|reject)(?:d|ed)?[*_`.!]*", re.IGNORECASE)
 
 
 class ContractError(HistosError):
@@ -63,20 +63,32 @@ def parse_builder(output: str) -> Draft:
     return Draft(body + "\n")
 
 
+def _plain(line: str) -> str:
+    """A line without the markdown a model wraps things in: a quote or list marker, backticks,
+    bold, italics (pru-v400-clis-reales: real reviewers decorate the verdict)."""
+    text = re.sub(r"^\s*(?:>\s*)*(?:[-*+]\s+|\d+[.)]\s+)?", "", line)
+    return text.strip().strip("`*_").strip()
+
+
 def parse_review(output: str) -> Verdict:
+    """The verdict is the line that reads `verdict: approve` or `verdict: reject` (any case, any
+    markdown around it, nothing else on the line). After an approval, text is a comment and is
+    ignored; after a rejection it's the feedback, with or without a `feedback:` label. Verdict
+    lines that disagree are refused: Histos never guesses which one was meant."""
     lines = _body(output).splitlines()
-    if not lines or not (m := _VERDICT.fullmatch(lines[0].rstrip())):
-        raise ContractError("bad_verdict", "the first line must be 'verdict: approve' or 'verdict: reject'")
-    rest = lines[1:]
-    if m.group(1) == "approve":
-        if any(ln.strip() for ln in rest):
-            raise ContractError("bad_verdict", "'verdict: approve' takes nothing after it")
+    found = [(i, m.group(1).lower()) for i, ln in enumerate(lines) if (m := _VERDICT.fullmatch(_plain(ln)))]
+    if not found:
+        raise ContractError("bad_verdict", "no line reading 'verdict: approve' or 'verdict: reject'")
+    if len({v for _, v in found}) > 1:
+        raise ContractError("bad_verdict", "both 'verdict: approve' and 'verdict: reject'")
+    if found[0][1] == "approve":
         return Verdict(True)
-    if not rest or rest[0].rstrip() != "feedback:":
-        raise ContractError("missing_feedback", "'verdict: reject' needs a 'feedback:' line followed by text")
-    feedback = "\n".join(rest[1:]).strip()
+    verdict_lines = {i for i, _ in found}
+    text = "\n".join(ln for i, ln in enumerate(lines) if i > found[0][0] and i not in verdict_lines).strip()
+    label = re.match(r"(?is)^[\s>*_`-]*feedback\s*:[\s*_`]*", text)
+    feedback = text[label.end():].strip() if label else text
     if not feedback:
-        raise ContractError("missing_feedback", "'feedback:' is empty")
+        raise ContractError("missing_feedback", "'verdict: reject' needs the feedback after it")
     return Verdict(False, feedback)
 
 
@@ -87,9 +99,23 @@ def write_draft(vault_root: Path, card_id: str, draft: Draft) -> Path:
     return path
 
 
-def reject_output(vault_root: Path, card_id: str, role: str, identity: str, error: ContractError) -> None:
-    """Records an invalid output -- it uses up an attempt. The output text never goes to the log."""
+REJECTED_DIR = Path(events.LOG_DIR) / "yolo" / "rejected"
+
+
+def rejected_path(vault_root: Path, card_id: str, role: str) -> Path:
+    return vault_root / REJECTED_DIR / f"{card_id}.{role}.txt"
+
+
+def reject_output(vault_root: Path, card_id: str, role: str, identity: str, error: ContractError,
+                  output: str | None = None) -> None:
+    """Records an invalid output -- it uses up an attempt. The output text never goes to the log:
+    the last refused one of each card and role is kept, overwritten, in .histos/yolo/rejected/,
+    so the human can see why (pru-v400-clis-reales: without it a refusal can't be diagnosed)."""
     with lock.vault_lock(vault_root, "yolo output_rejected", actor="agent"):
+        if output is not None:
+            path = rejected_path(vault_root, card_id, role)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_text_atomic(path, f"# {identity}: {error}\n\n{output}")
         events.emit("output_rejected", card=card_id, role=role, identity=identity, reason=error.reason)
 
 
