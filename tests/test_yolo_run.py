@@ -246,3 +246,21 @@ def test_without_run_next_gives_the_same_first_action(env, monkeypatch, capsys):
     by_agent = capsys.readouterr().out.strip()
     s = yolo.load(vault).state
     assert by_agent == str(yolo_ops.decide(vault, s))
+
+
+def test_a_busy_reviewer_of_another_model_is_waited_for(env, monkeypatch):
+    """Two reviews at once and gemini takes one at a time: the second waits for it, never claude."""
+    vault, repo, usage = env
+    gate = threading.Event()
+    fake = Fake(usage)
+    original = fake.run
+
+    def slow_reviews(worker, prompt, cwd):
+        if prompt.startswith("You are the reviewer"):
+            gate.wait(0.5)
+        return original(worker, prompt, cwd)
+
+    fake.run = slow_reviews
+    go(monkeypatch, vault, repo, fake)
+    assert set(colors(vault).values()) == {canvas.APPROVED}
+    assert {w for kind, _, w in fake.calls if kind == "review"} == {"gemini"}

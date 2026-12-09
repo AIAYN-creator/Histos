@@ -230,6 +230,11 @@ class Runner:
         builder_worker = self.registry.find((entry.get("builders") or ["?:"])[-1].split(":")[0])
         candidates = self.registry.reviewers_for(builder_worker, model, self.allowed, self.aliases) \
             if builder_worker else [w for w in self.registry.workers if w.name in self.allowed]
+        others = [w for w in candidates if builder_worker is None or w.name != builder_worker.name]
+        if others:
+            # Another model when there is one (the human's decision 1): if it's busy, the review
+            # waits for it rather than falling back to the builder's own model.
+            candidates = others
         for worker in candidates:
             lease = self.slots.try_acquire(worker, False)
             if lease is None:
