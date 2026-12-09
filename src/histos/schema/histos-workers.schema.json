@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AIAYN-creator/Histos/schema/histos-workers.schema.json",
+  "title": "Histos workers registry",
+  "description": "~/.histos/workers.json: how this machine runs each worker in a yolo --run session. Written only by the human, never inside a vault. See docs/canvas-schema.md.",
+  "type": "object",
+  "required": ["version", "workers"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "workers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/worker" }
+    }
+  },
+  "$defs": {
+    "worker": {
+      "type": "object",
+      "required": ["name", "type", "command", "models", "max_concurrency", "timeout_sec", "token_source"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+        "type": { "enum": ["cli-headless", "openai-http"] },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "An argument list, never a shell line. The first item is the executable."
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "max_concurrency": { "type": "integer", "minimum": 1 },
+        "timeout_sec": { "type": "integer", "minimum": 1 },
+        "host": { "type": "string", "minLength": 1 },
+        "token_source": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["kind"],
+              "additionalProperties": false,
+              "properties": { "kind": { "const": "claude-code" } }
+            },
+            {
+              "type": "object",
+              "required": ["kind", "paths"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "const": "generic-jsonl" },
+                "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["kind", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "const": "unmetered" },
+                "reason": { "type": "string", "pattern": "\\S" }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
