@@ -78,9 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_assign)
 
-    p = sub.add_parser("describe", help="updates description and/or sources (frontmatter) of an existing card")
+    p = sub.add_parser("describe", help="updates description, sources and/or done_when (frontmatter) of an existing card")
     p.add_argument("id")
     p.add_argument("--text", default=None, help="one-line description")
+    p.add_argument("--done-when", default=None, help="the checkable condition for the card to be done (not on Approved cards)")
     p.add_argument(
         "--sources", nargs="+", default=None, metavar="PATH",
         help="paths to external files (txt/md/tex/docx) relevant to this card -- replaces the previous list entirely",

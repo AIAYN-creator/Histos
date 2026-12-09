@@ -202,8 +202,9 @@ def cmd_describe(args: argparse.Namespace) -> int:
     """Updates description and/or sources in the frontmatter -- never touches the body, so
     it doesn't need to go through propose/approve (it's metadata, like assigned_to in 'assign').
     """
-    if args.text is None and args.sources is None:
-        print("error: pass --text, --sources, or both", file=sys.stderr)
+    done_when = getattr(args, "done_when", None)
+    if args.text is None and args.sources is None and done_when is None:
+        print("error: pass --text, --sources and/or --done-when", file=sys.stderr)
         return 1
 
     vault_root = _vault_root()
@@ -223,6 +224,14 @@ def cmd_describe(args: argparse.Namespace) -> int:
         print(f"error: can't find {md_path}", file=sys.stderr)
         return 1
 
+    if done_when is not None:
+        if card["color"] == canvas.APPROVED:
+            print(f"error: '{args.id}' is already Approved -- its done_when was what got approved", file=sys.stderr)
+            return 1
+        if not done_when.strip():
+            print("error: --done-when can't be empty", file=sys.stderr)
+            return 1
+
     if args.sources is not None:
         missing = [s for s in args.sources if not Path(s).expanduser().exists()]
         if missing:
@@ -235,12 +244,15 @@ def cmd_describe(args: argparse.Namespace) -> int:
         meta["description"] = args.text
     if args.sources is not None:
         meta["sources"] = args.sources
+    if done_when is not None:
+        meta["done_when"] = done_when.strip()
     frontmatter.write(md_path, meta, body)
 
     card["width"], card["height"] = canvas.estimate_card_size(meta.get("description"))
     canvas.save(vault_root, data)
     events.emit("described", card=args.id,
-                fields=[f for f, given in (("description", args.text), ("sources", args.sources)) if given is not None])
+                fields=[f for f, given in (("description", args.text), ("sources", args.sources),
+                                                     ("done_when", done_when)) if given is not None])
     _sync_permissions_deny(vault_root, _all_registered_sources(vault_root, data))
 
     print(f"'{args.id}': updated")

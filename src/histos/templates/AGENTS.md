@@ -44,7 +44,7 @@ cards:
     depends_on: [dec-format]
 ```
 
-Every `done_when` must be checkable. No tiers in the plan. After a rejection, `plan diff` shows why: answer it. Single cards later: `add-card --done-when`.
+Every `done_when` must be checkable. No tiers in the plan. After a rejection, `plan diff` shows why: answer it. Single cards later: `add-card --done-when`; to fix one, `describe --done-when`.
 
 ## Working a card
 
@@ -70,7 +70,7 @@ histos status | validate | doctor | report | diff <id> | plan diff
 histos plan propose --file <plan.yaml>
 histos add-card <id> --title "..." [--description "..."] [--done-when "..."] [--depends-on ID... --authorized]
 histos link <id> --depends-on ID... --authorized
-histos describe <id> [--text "..."] [--sources PATH...]
+histos describe <id> [--text "..."] [--sources PATH...] [--done-when "..."]
 histos assign <id>... [--worker NAME]
 histos classify <id>... | --all
 histos model <id>... --proposed "..." [--executor NAME] | --approved "..." --authorized
@@ -83,4 +83,4 @@ histos guide propose PROJECT.md|ARCHITECTURE.md --file <draft>
 
 `histos <command> --help` for details.
 
-<!-- histos-template-version: 3.5.0 -->
+<!-- histos-template-version: 3.5.1 -->

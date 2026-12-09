@@ -21,7 +21,7 @@ histos add-card cap2 --title "Cap 2" --depends-on cap1 --authorized
                                                         # graph is touched -- a flag the agent only sets after
                                                         # asking for permission in the conversation
 histos link cap1 --depends-on cap0 --authorized         # adds a dependency to an ALREADY existing card
-histos describe cap1 --text "..." [--sources f1 f2]     # description and/or external sources (no permission needed)
+histos describe cap1 --text "..." [--sources f1 f2] [--done-when "..."]  # description, external sources and/or done_when (no permission needed; done_when not on Approved cards)
 histos assign cap1 [--worker NAME] [--takeover] [--by agent|human]
                                                         # -> In progress; refuses a card someone else has
 histos classify cap1 [cap2...] | --all [--dry-run]      # tier (fast/exec/reasoning) and its reason
