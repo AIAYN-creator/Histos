@@ -104,6 +104,11 @@ def cmd_propose(args: argparse.Namespace) -> int:
     if not passed:
         return 1
 
+    try:
+        operations.record_proposer(vault_root, card)
+    except canvas.HistosError as e:  # a broken yolo state: say so rather than guess the role
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     proposal_path = operations._proposal_path(vault_root, args.id)
     proposal_path.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(proposal_path, draft)
@@ -230,6 +235,22 @@ def cmd_reject(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(f"'{result.card_id}' -> Backlog (proposal discarded)")
+    return 0
+
+
+def cmd_yolo_review(args: argparse.Namespace) -> int:
+    """`histos yolo review`: an agent reviewer's decision inside a yolo session."""
+    vault_root = _vault_root()
+    decision = operations.YOLO_APPROVE if args.approve else operations.YOLO_REJECT
+    try:
+        result = operations.yolo_review(vault_root, args.id, args.reviewer, decision, feedback=args.feedback)
+    except canvas.HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if decision == operations.YOLO_APPROVE:
+        print(f"'{result.card_id}' -> Approved (approved_by: agent:{args.reviewer.strip()})")
+    else:
+        print(f"'{result.card_id}' -> Backlog (rejected by agent:{args.reviewer.strip()}, feedback recorded)")
     return 0
 
 

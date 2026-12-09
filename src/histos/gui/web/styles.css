@@ -493,6 +493,12 @@ button:disabled {
   border-color: #ddd;
 }
 
+.badge-agent-approved {
+  background: #e0f7fa;
+  color: #006064;
+  border-color: #80deea;
+}
+
 .badge-tampered {
   background: #fff3e0;
   color: #b25000;

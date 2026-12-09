@@ -2,6 +2,34 @@
 
 All notable changes to Histos. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each released version has its [GitHub Release](https://github.com/AIAYN-creator/Histos/releases) with the desktop app attached.
 
+## [4.0.0] - 2026-12-09
+
+Yolo mode: agents build *and* review the whole backlog, on a separate branch, until it's empty or a token budget runs out. A major version because it changes the trust model — for the first time someone other than the human approves, inside a session only the human can start. Outside a yolo session nothing changes: vaults from 3.5 need no migration.
+
+### Added
+
+- **`histos yolo`** (`yolo.py`, `yolo_next.py`, `yolo_ops.py`, `commands/yolo.py`): `start`, `stop [--finish]`, `resume`, `status`, `next --as`, `park --as --reason` and `review`. `start` and `resume` need an interactive terminal and the vault's name typed in; the state lives in `.histos/yolo.json`, with `yolo_started`, `yolo_resumed`, `yolo_stopped` and `yolo_parked` events. Two ways to run it: your agent session walks the loop with `yolo next` (no `--run`), or Histos does it itself with workers (`--run`).
+- **Workers for `--run`** (`workers.py`, `schema/histos-workers.schema.json`): `~/.histos/workers.json`, written by the human outside any vault, says *how* each worker runs (an argument list, never a shell line); the vault's `executors.allowed` says *whether*. A worker whose tokens can't be measured is refused unless marked `unmetered` with a reason. `histos doctor` checks the file.
+- **The runner** (`yolo_run.py`, `execution.py`, `cli_adapter.py`, `hostqueue.py`): runs headless CLI workers (prompt on stdin, no shell, the process tree killed on timeout), one execution per worker slot and host; one code card owns the working tree at a time, decision and doc cards run in parallel in a scratch folder. One Ctrl+C lets running workers finish; a second kills them.
+- **Review by another model:** the builder never reviews its own card (every identity that built it is barred), and the review goes to a worker on another model whenever one is allowed — waiting for it if it's busy. Approvals record `approved_by: agent:<reviewer>`; `yolo status` lists the decision cards an agent approved.
+- **The output contract** (`contract.py`): a worker's answer ends with `## Output` and the proposal or the verdict; anything else is `output_rejected` and spends an attempt. Three spent attempts or three rejections park a card for the human; a proposal with no valid review in three tries stays a proposal for the human. The last refused output of each card is kept in `.histos/yolo/rejected/`.
+- **Git, only on the yolo branch** (`gitops.py`): each code card on a local `<branch>-cards/<card>` branch, integrated with `--no-ff` and its trailers (`Supervised-by`, `Coordinated-by`, `Reviewed-by`), then pushed. An allowlist of git subcommands, no `--force`, and a branch guard before every merge, commit or push: never `main` or `master`.
+- **A token budget with a reserve** (`yolo_budget.py`): at 90 % no new card starts, at 100 % the session stops. With `--run` it counts only the workers' own usage.
+- **`resume` after a cut:** picks a stopped or interrupted session up, never discards uncommitted work, hands half-built cards to a fresh builder and retries a pending push.
+- **Tests with real processes** (`tests/test_yolo_stress.py`, marked `slow`): Python scripts as workers on two hosts, interruptions, invalid output and budget stops, `main` untouched in every scenario.
+
+### Changed
+
+- **Trust model, `AGENTS.md` and the docs:** when an agent may approve and what stops it; a Yolo section in `AGENTS.md` (template stamp `4.0.0`, so `histos doctor` flags vaults with older instructions); a "Yolo mode" guide in `docs/usage.md`; the roadmap with v4.1 (workers over HTTP) and v4.2 (end-of-session notifications).
+
+### Fixed
+
+Found while building and testing it, before release:
+
+- **UTC event times against local session times** were compared as text, so attempts and rejections were never counted and a card could be rebuilt forever.
+- **The branch guard** ran after switching branches, so a working tree moved to `main` went unnoticed.
+- **Found with `claude -p` for real:** reviewers' verdicts decorated with markdown were refused, invalid reviews had no limit, and the budget counted every Claude Code session on the machine (the conversation supervising the test was 60 % of it).
+
 ## [3.5.3] - 2026-12-09
 
 ### Fixed
@@ -256,6 +284,7 @@ Found in the v3 audit (dependency scan, static analysis, manual review of every 
 
 First version: the formal `.canvas` schema, card frontmatter, the CLI (`init`, `add-card`, `link`, `describe`, `assign`, `context`, `propose`, `diff`, `approve`, `reject`, `status`, `validate`) and the agent instructions (`AGENTS.md`/`CLAUDE.md`).
 
+[4.0.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.0
 [3.5.3]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.3
 [3.5.2]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.2
 [3.5.1]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.1

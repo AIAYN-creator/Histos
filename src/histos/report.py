@@ -158,15 +158,15 @@ def render_markdown(
 
     if m.accuracy.cards:
         lines += [
-            "| Card | Estimated | Actual | Error | Ratio | Within p80 |",
-            "|---|---|---|---|---|---|",
+            "| Card | Estimated | Actual | Error | Ratio | Within p80 | Approved by |",
+            "|---|---|---|---|---|---|---|",
         ]
         for c in m.accuracy.cards:
             p80 = "yes" if c.within_p80 is True else ("no" if c.within_p80 is False else "no data")
             ratio = f"{c.ratio:.2f}x" if c.ratio is not None else "no data"
             lines.append(
                 f"| {c.card} | {_fmt(c.estimated_hours)} | {_fmt(c.actual_hours)} | "
-                f"{_fmt(c.error_hours)} | {ratio} | {p80} |"
+                f"{_fmt(c.error_hours)} | {ratio} | {p80} | {c.approved_by} |"
             )
     else:
         lines.append("No closed cards with accuracy data yet.")
@@ -216,6 +216,21 @@ def render_markdown(
         lines.append("")
     else:
         lines += ["### By Executor", "", "no data", ""]
+
+    if any(g.key != "human" for g in m.by_approver):  # only once yolo has approved something
+        lines += [
+            "### By Approver",
+            "",
+            "Cards approved by an agent (`agent:<reviewer>`) were closed by a yolo session: read them before merging its branch.",
+            "",
+            "| Approved by | Approved | Rejections | Rejection rate | Avg eval attempts |",
+            "|---|---|---|---|---|",
+        ]
+        for g in m.by_approver:
+            rate = _fmt_pct(g.rejection_rate * 100) if g.rejection_rate is not None else "no data"
+            att = f"{g.avg_attempts:.2f}" if g.avg_attempts is not None else "no data"
+            lines.append(f"| {g.key} | {g.approved} | {g.rejections} | {rate} | {att} |")
+        lines.append("")
 
     lines += [
         "## 4. Critical Path Drift",

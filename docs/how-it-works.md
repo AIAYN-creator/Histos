@@ -37,6 +37,8 @@ In a freshly initialized vault (no cards yet), Loop 1 starts with a short interv
 
 **Key property — AFK-mode safety:** since the agent can only propose and never write directly, it's safe to leave it processing a queue of cards unsupervised *as long as the agent follows the rules in `AGENTS.md`*. Before leaving, the user approves the models for the queue in one go; while they're away the agent only works cards with an approved model. The worst case with an agent that follows the rules is finding yellow cards waiting for review, orange ones that ran out of attempts (with the reason written down), and untouched ones without an approved model — never real content written without authorization. Careful: much of this is a convention the agent complies with, not a technical barrier — see the [trust model](trust-model.md).
 
+**Yolo mode (v4.0)** is the one exception to "the agent only proposes", and only when the human starts it: inside a yolo session an agent reviewer may approve a card someone else built, and the work lands on a separate branch for the human to merge. See [Yolo mode](usage.md#yolo-mode).
+
 ### Dependency graph
 
 Represented via the canvas edges as a DAG (directed acyclic graph). The agent respects topological order when choosing which card to work on next. If an action would break or ignore an existing dependency, the agent must flag it and ask for authorization **before** proceeding, never after. An arrow that a longer path already implies (A → B → C makes a direct A → C redundant) may be removed by `histos arrange` — the dependency itself isn't lost, it's kept in the card's `implied_dependencies` (see [Metadata](#metadata)).

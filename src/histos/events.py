@@ -42,7 +42,7 @@ EVENTS = frozenset({
     "card_created", "dependency_added", "dependency_removed", "described", "assigned", "unassigned",
     "classified", "model_proposed", "model_approved", "model_cleared",
     "executor_proposed", "executor_approved", "executor_cleared",
-    "proposed", "proposal_refused", "approved", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done",
+    "proposed", "proposal_refused", "approved", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done", "yolo_committed", "worker_started", "worker_finished", "output_rejected", "yolo_started", "yolo_resumed", "yolo_stopped", "yolo_parked",
     "guide_proposed", "guide_approved", "guide_rejected",
     "plan_proposed", "plan_approved", "plan_rejected",
     "arranged", "archived", "state_recomputed", "undone",
@@ -178,6 +178,24 @@ def _parse(vault_root: Path) -> tuple[list[dict], bool]:
                 continue
             raise
     return events, cut
+
+
+def parse_ts(value: str | None) -> datetime | None:
+    """An event's ts (UTC, ending in Z) or any ISO time with an offset, as an aware datetime."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def at_or_after(ts: str | None, since: str | None) -> bool:
+    """Compares times, never strings: events are in UTC, a yolo state in local time."""
+    if not since:
+        return True
+    a, b = parse_ts(ts), parse_ts(since)
+    return a is not None and b is not None and a >= b
 
 
 def _now() -> str:

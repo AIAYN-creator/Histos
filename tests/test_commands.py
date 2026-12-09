@@ -662,7 +662,7 @@ def test_version_matches_the_package(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out.strip() == f"histos {histos.__version__}"
-    assert histos.__version__ == "3.5.3"
+    assert histos.__version__ == "4.0.0"
 
 
 def test_describe_done_when_updates_only_that_field_and_logs_it(tmp_path, monkeypatch):

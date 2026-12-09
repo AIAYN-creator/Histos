@@ -1,0 +1,365 @@
+"""`histos yolo start --run`: Histos walks the yolo state machine itself (dec-yolo-workers).
+
+One main thread decides and writes -- every vault command, every git call, the state. Worker
+threads only run execute_card. Each turn: collect finished runs and act on them, ask
+yolo_ops.step for the next action, and start it if its worker (hostqueue) has room.
+
+Ctrl+C once: no new work, wait for what's running, stopped/human. Twice: kill the workers too.
+"""
+from __future__ import annotations
+
+import tempfile
+import time
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, lock,
+               operations, workers, yolo, yolo_budget, yolo_ops)
+from .errors import HistosError
+from .execution import Outcome, Run
+from .hostqueue import Slots, submit, uses_repo
+from .yolo_next import BUILD, REVIEW, STOP, WAIT
+
+BUILDER_RULES = """You are a builder in a Histos yolo session. Histos runs this session, not you.
+- Work only on card {card}. {where}
+- Do NOT run git and do NOT run histos: Histos commits, proposes and integrates your work.
+- Do NOT edit the vault (project.canvas, content/, .histos/).
+- When you're done, end your answer with a line that reads exactly `## Output`, followed by the
+  proposal for the card in markdown: what you did, why, and how it meets its "Done when".
+"""
+
+REVIEWER_RULES = """You are the reviewer of card {card} in a Histos yolo session. Another agent built it.
+- Read the proposal{and_diff}. You may read files and run the tests; change nothing.
+- Do NOT run git and do NOT run histos: Histos records your verdict.
+- End your answer with a line that reads exactly `## Output`, followed by plain lines, no
+  markdown around them. Either:
+
+verdict: approve
+
+  or:
+
+verdict: reject
+feedback: what the builder has to change
+"""
+
+
+@dataclass
+class Job:
+    kind: str
+    card: str
+    worker: workers.Worker
+    identity: str
+    model: str | None
+    snapshot: gitops.Snapshot | None = None
+    scratch: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
+
+
+class Runner:
+    def __init__(self, vault_root: Path, adapters=None, max_threads: int = 4, poll: float = 0.2) -> None:
+        self.vault = vault_root
+        if adapters is None:
+            if cli_adapter.TYPE not in execution.ADAPTERS:
+                cli_adapter.register()
+            adapters = execution.ADAPTERS
+        self.adapters = adapters
+        self.registry = workers.load()
+        if self.registry is None:
+            raise HistosError(f"--run needs {workers.path()}")
+        cfg = config.load(vault_root)
+        self.allowed = {e.name for e in cfg.executors.allowed} if cfg and cfg.executors.enabled else set()
+        self.aliases = cfg.model_aliases if cfg else {}
+        self.slots = Slots()
+        self.pool = ThreadPoolExecutor(max_threads, thread_name_prefix="histos-worker")
+        self.running: dict[Future, Job] = {}
+        self.poll = poll
+        self.stopping = False
+
+    # --- state helpers (main thread, under the vault lock) ---
+    def _state(self) -> dict:
+        return yolo_ops.read_state(self.vault)
+
+    def _edit(self, what: str, fn) -> dict:
+        with lock.vault_lock(self.vault, f"yolo run: {what}", actor="agent"):
+            state = self._state()
+            fn(state)
+            yolo.save(self.vault, state)
+            return state
+
+    def _meta(self, card_id: str) -> dict:
+        card = canvas.find_card(canvas.load(self.vault), card_id)
+        path = canvas.card_file_path(self.vault, card)
+        return frontmatter.read(path)[0] if path.exists() else {}
+
+    def _park(self, card_id: str, reason: str) -> None:
+        def go(state):
+            yolo_ops.park(self.vault, state, card_id, reason)
+        self._edit(f"park {card_id}", go)
+
+    def _model(self, state: dict, card_id: str) -> str | None:
+        meta = self._meta(card_id)
+        if meta.get("approved_model"):
+            return meta["approved_model"]
+        tier = meta.get("proposed_tier")
+        if not tier:
+            yolo_ops.cli(self.vault, "classify", card_id)
+            tier = self._meta(card_id).get("proposed_tier")
+        return (state.get("models") or {}).get(tier) if tier else None
+
+    # --- the loop ---
+    def run(self) -> int:
+        interrupted = 0
+        try:
+            while True:
+                try:
+                    if not self._turn():
+                        break
+                except KeyboardInterrupt:
+                    interrupted += 1
+                    if interrupted == 1:
+                        print("stopping: no new work; waiting for what's running (Ctrl+C again kills it)")
+                        self.stopping = True
+                        self._stop_session("human")
+                    else:
+                        killed = cli_adapter.kill_all()
+                        print(f"killed {killed} worker process(es)")
+                        break
+        finally:
+            self.pool.shutdown(wait=interrupted < 2, cancel_futures=True)
+        state = yolo.load(self.vault)
+        print(f"yolo session {'ended' if state is None else state.status}")
+        return 0
+
+    def _stop_session(self, reason: str) -> None:
+        with lock.vault_lock(self.vault, "yolo run: stop", actor="agent"):
+            session = yolo.load(self.vault)
+            if session is not None and session.running:
+                yolo_ops.end(self.vault, session.state, reason)
+
+    def _turn(self) -> bool:
+        """One turn. False when the loop is over."""
+        done = [f for f in self.running if f.done()]
+        for f in done:
+            self._finish(self.running.pop(f), f)
+        if self.stopping or yolo.active_session(self.vault) is None:
+            if self.running:
+                wait(list(self.running), return_when=FIRST_COMPLETED)
+                return True
+            return False
+
+        deferred: set[str] = set()  # chosen this turn, but its worker has no room right now
+        launched = False
+        while True:
+            busy = frozenset(j.card for j in self.running.values()) | deferred
+            action = yolo_ops.step(self.vault, busy=busy)
+            if action.kind == STOP:
+                if self.running:
+                    break
+                return False
+            if action.kind == WAIT:
+                break
+            start = self._start_build if action.kind == BUILD else self._start_review
+            if start(action.card):
+                launched = True
+            else:
+                deferred.add(action.card)
+            if yolo.active_session(self.vault) is None:
+                break
+        if self.running and not launched:
+            wait(list(self.running), return_when=FIRST_COMPLETED)
+        elif not self.running:
+            time.sleep(self.poll)
+        return True
+
+    # --- build ---
+    def _start_build(self, card_id: str) -> bool:
+        state = self._state()
+        model = self._model(state, card_id)
+        if model is None:
+            self._park(card_id, "no_model")
+            return True
+        worker = self.registry.for_card(model, self._meta(card_id).get(operations.APPROVED_EXECUTOR_KEY),
+                                        self.allowed, self.aliases)
+        if worker is None:
+            self._park(card_id, "no_worker")
+            return True
+        repo_card = uses_repo(card_id)
+        lease = self.slots.try_acquire(worker, repo_card)
+        if lease is None:
+            return False
+
+        def claim(st):
+            identity = yolo.next_identity(st, worker.name, "builder")
+            yolo.card_entry(st, card_id)["builders"].append(identity)
+            if repo_card:
+                st["repo_card"] = card_id
+            claim.identity = identity
+        state = self._edit(f"build {card_id}", claim)
+        identity = claim.identity
+        result = yolo_ops.cli(self.vault, "assign", card_id, "--worker", identity, "--takeover")
+        if result.code != 0:
+            self.slots.release(lease)
+            raise HistosError(f"can't assign '{card_id}': {result.err.strip()}")
+
+        repo = Path(state["repo"])
+        job = Job(BUILD, card_id, worker, identity, model)
+        try:
+            if repo_card:
+                job.snapshot = gitops.start_card(repo, state["branch"], card_id)
+                self._edit(f"branch {card_id}", lambda st: yolo.card_entry(st, card_id).update(
+                    branch=gitops.card_branch(st["branch"], card_id)))
+                cwd = repo
+                where = f"You are in its repository, {repo}, on the card's own branch. Write files there."
+            else:
+                job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
+                cwd = Path(job.scratch.name)
+                where = (f"This card doesn't change code: read the repository at {repo} if you need to, "
+                         "but write nothing there.")
+        except gitops.BranchGuardError as e:
+            self.slots.release(lease)
+            self._stop_session("branch_guard")
+            print(f"stopped: {e}")
+            return True
+        context = yolo_ops.cli(self.vault, "context", card_id, "--for-subagent").out
+        prompt = BUILDER_RULES.format(card=card_id, where=where) + "\n" + context
+        future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "builder",
+                        worker, prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
+        self.running[future] = job
+        return True
+
+    # --- review ---
+    def _start_review(self, card_id: str) -> bool:
+        state = self._state()
+        entry = yolo.card_entry(state, card_id)
+        model = self._model(state, card_id)
+        builder_worker = self.registry.find((entry.get("builders") or ["?:"])[-1].split(":")[0])
+        candidates = self.registry.reviewers_for(builder_worker, model, self.allowed, self.aliases) \
+            if builder_worker else [w for w in self.registry.workers if w.name in self.allowed]
+        others = [w for w in candidates if builder_worker is None or w.name != builder_worker.name]
+        if others:
+            # Another model when there is one (the human's decision 1): if it's busy, the review
+            # waits for it rather than falling back to the builder's own model.
+            candidates = others
+        for worker in candidates:
+            lease = self.slots.try_acquire(worker, False)
+            if lease is None:
+                continue
+
+            def claim(st):
+                identity = yolo.next_identity(st, worker.name, "reviewer")
+                yolo.card_entry(st, card_id).setdefault("reviewers", []).append(identity)
+                claim.identity = identity
+            state = self._edit(f"review {card_id}", claim)
+            identity = claim.identity
+            repo = Path(state["repo"])
+            proposal = yolo_ops.cli(self.vault, "diff", card_id).out
+            branch_diff = gitops.diff(repo, state["branch"], card_id) if uses_repo(card_id) else ""
+            prompt = REVIEWER_RULES.format(card=card_id, and_diff=" and the diff of its branch" if branch_diff else "")
+            prompt += "\n# Proposal\n\n" + proposal
+            if branch_diff:
+                prompt += "\n# Diff of the card's branch\n\n```diff\n" + branch_diff + "\n```\n"
+            job = Job(REVIEW, card_id, worker, identity, model)
+            if uses_repo(card_id):
+                cwd = repo  # where its tests run; the reviewer must leave git as it found it, too
+                job.snapshot = gitops.Snapshot(gitops.current_branch(repo), gitops.head(repo))
+            else:
+                job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
+                cwd = Path(job.scratch.name)
+            future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "reviewer",
+                            worker, prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
+            self.running[future] = job
+            return True
+        return False
+
+    # --- results (main thread) ---
+    def _finish(self, job: Job, future: Future) -> None:
+        try:
+            run = future.result()
+        except Exception as e:  # noqa: BLE001 -- a bug on our side: record it as a failed run
+            run = Run(Outcome.FAILED, detail=f"{type(e).__name__}: {e}")
+        finally:
+            if job.scratch is not None:
+                job.scratch.cleanup()
+        if run.outcome is not Outcome.SUCCESS:
+            return  # worker_finished already says so: that attempt is spent
+        if not self._vault_untouched(job):
+            return
+        try:
+            if job.kind == BUILD:
+                self._after_build(job, run)
+            else:
+                self._after_review(job, run)
+        except gitops.BranchGuardError as e:
+            self._stop_session("branch_guard")
+            print(f"stopped: {e}")
+
+    def _vault_untouched(self, job: Job) -> bool:
+        result = checks.content_untouched(checks.CheckInput("", {}, self.vault, canvas.load(self.vault), {}))
+        if result.passed:
+            return True
+        with lock.vault_lock(self.vault, "yolo run: vault touched", actor="agent"):
+            events.emit("output_rejected", card=job.card, role="builder" if job.kind == BUILD else "reviewer",
+                        identity=job.identity, reason="touched_vault")
+        self._stop_session("human")  # content/ changed behind histos: the human has to look
+        print(f"stopped: {job.identity} changed content/ ({result.detail})")
+        return False
+
+    def _after_build(self, job: Job, run: Run) -> None:
+        try:
+            draft = contract.parse_builder(run.output)
+        except contract.ContractError as e:
+            contract.reject_output(self.vault, job.card, "builder", job.identity, e, run.output)
+            return
+        path = contract.write_draft(self.vault, job.card, draft)
+        if yolo_ops.cli(self.vault, "propose", job.card, "--file", str(path)).code != 0:
+            return  # the evals refused it: proposal_refused counts the attempt
+        if job.snapshot is not None:
+            state = self._state()
+            trailers = gitops.trailers_for(job.model or job.worker.name, job.card)
+            gitops.commit_card_work(Path(state["repo"]), job.snapshot, job.card, trailers)
+
+    def _after_review(self, job: Job, run: Run) -> None:
+        try:
+            verdict = contract.parse_review(run.output)
+        except contract.ContractError as e:
+            contract.reject_output(self.vault, job.card, "reviewer", job.identity, e, run.output)
+            print(f"invalid review of '{job.card}' ({e.reason}): kept in "
+                  f"{contract.rejected_path(self.vault, job.card, 'reviewer')}")
+            return
+        if not verdict.approve:
+            r = yolo_ops.cli(self.vault, "yolo", "review", job.card, "--reviewer", job.identity, "--reject",
+                             "--feedback", verdict.feedback)
+            if r.code != 0:
+                print(f"review of '{job.card}' not recorded: {r.err.strip()}")
+            return
+        r = yolo_ops.cli(self.vault, "yolo", "review", job.card, "--reviewer", job.identity, "--approve")
+        if r.code != 0:
+            print(f"approval of '{job.card}' not recorded: {r.err.strip()}")
+            return
+        if not uses_repo(job.card):
+            return
+        state = self._state()
+        repo = Path(state["repo"])
+        builder = (state["cards"][job.card].get("builders") or ["?"])[-1]
+        builder_worker = self.registry.find(builder.split(":")[0])
+        builder_model = self._model(state, job.card) or (builder_worker.name if builder_worker else builder)
+        trailers = gitops.trailers_for(builder_model, job.card, job.identity)
+        commit = gitops.integrate(repo, state["branch"], job.card, trailers)
+        pushed = gitops.push(repo, state["branch"])
+
+        def record(st):
+            entry = yolo.card_entry(st, job.card)
+            entry["commit"] = commit
+            st["repo_card"] = None
+            st["push_pending"] = not pushed
+            events.emit("yolo_committed", card=job.card, commit=commit, branch=st["branch"],
+                        push_pending=not pushed)
+        self._edit(f"integrated {job.card}", record)
+
+
+def run(vault_root: Path, adapters=None, **kwargs) -> int:
+    try:
+        return Runner(vault_root, adapters, **kwargs).run()
+    except HistosError as e:
+        print(f"error: {e}")
+        return 1

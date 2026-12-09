@@ -98,11 +98,11 @@ def test_the_review_cycle(initialized_vault, monkeypatch, tmp_path):
     assert proposed["data"] == {"attempt": 2, "words": 5, "lines": 3}
     assert proposed["transitions"] == [{"card": "a", "from": "In progress", "to": "Proposal pending review"}]
     assert (rejected["event"], rejected["actor"], rejected["worker"]) == ("rejected", "human", "parent")
-    assert rejected["data"] == {"feedback": "shorter"}
+    assert rejected["data"] == {"feedback": "shorter", "rejected_by": "human"}
 
     approved = log(v)[-1]
     assert approved["event"] == "approved" and approved["actor"] == "human"
-    assert approved["data"] == {"words": 5, "lines": 3}
+    assert approved["data"] == {"approved_by": "human", "words": 5, "lines": 3}
     assert approved["transitions"] == [
         {"card": "a", "from": "Proposal pending review", "to": "Approved"},
         {"card": "b", "from": "Blocked", "to": "Backlog"},  # the dependent it unblocked

@@ -1,0 +1,137 @@
+"""What the yolo commands and the --run loop share: one step of the state machine with its
+side effects (parking, stopping, finishing), and calling the regular histos commands.
+
+Everything here writes from the calling thread, which owns the working directory: the --run
+loop does all its vault and git writes from its main thread, and worker threads only run
+execute_card.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import canvas, config, events, frontmatter, gitops, lock, operations, workers, yolo, yolo_budget
+from .errors import HistosError
+from .yolo_next import STOP, Action, decide, to_park
+
+
+@dataclass(frozen=True)
+class CliResult:
+    code: int
+    out: str
+    err: str
+
+
+def cli(vault_root: Path, *argv: str) -> CliResult:
+    """Runs a histos command exactly as the CLI would, in the vault, capturing its output."""
+    from .cli import build_parser  # cli imports the command modules, which import this one
+
+    args = build_parser().parse_args(list(argv))
+    out, err = io.StringIO(), io.StringIO()
+    here = Path.cwd()
+    os.chdir(vault_root)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = args.func(args)
+    finally:
+        os.chdir(here)
+    return CliResult(code or 0, out.getvalue(), err.getvalue())
+
+
+def budget_sources(vault_root: Path, state: dict) -> list:
+    """What a session's budget is measured from: with --run, only where its workers ran."""
+    run_repo = Path(state["repo"]) if state.get("run") and state.get("repo") else None
+    return yolo_budget.sources_for(vault_root, config.load(vault_root), worker_sources(state), run_repo=run_repo)
+
+
+def worker_sources(state: dict) -> list[dict]:
+    if not state.get("run"):
+        return []
+    registry = workers.load()
+    return [w.token_source for w in registry.workers if w.metered] if registry else []
+
+
+BUDGET_TTL = 30.0  # seconds: reading every transcript on every turn would be slow
+_measured: dict[tuple, tuple[float, yolo_budget.Usage]] = {}
+
+
+def budget_level(vault_root: Path, state: dict) -> str:
+    if not state.get("budget"):
+        return yolo_budget.OK
+    key = (str(vault_root), state["session_id"])
+    cached = _measured.get(key)
+    if cached is None or time.monotonic() - cached[0] >= BUDGET_TTL:
+        sources = budget_sources(vault_root, state)
+        cached = (time.monotonic(), yolo_budget.measure(vault_root, state["started_at"], sources))
+        _measured[key] = cached
+    return yolo_budget.check(state["budget"], cached[1])
+
+
+def _set_backlog(vault_root: Path, data: dict, card_id: str, note: str) -> None:
+    card = canvas.find_card(data, card_id)
+    md_path = canvas.card_file_path(vault_root, card)
+    if md_path.exists():
+        meta, body = frontmatter.read(md_path)
+        meta.pop(operations.WORKER_KEY, None)
+        meta.pop("assigned_to", None)
+        meta["status_note"] = note
+        frontmatter.write(md_path, meta, body)
+    card["color"] = canvas.BACKLOG
+    canvas.recompute_blocked(data)
+    canvas.save(vault_root, data)
+
+
+def park(vault_root: Path, state: dict, card_id: str, reason: str, data: dict | None = None) -> None:
+    """The card leaves the session for the human: Backlog, no worker, a status_note. If it owned
+    the working tree, the tree goes back to the session branch; its card branch stays."""
+    data = data if data is not None else canvas.load(vault_root)
+    if canvas.find_card(data, card_id)["color"] in (canvas.IN_PROGRESS, canvas.BACKLOG):
+        _set_backlog(vault_root, data, card_id, f"yolo: parked ({reason}) -- for the human")
+    state.setdefault("parked", []).append({"card": card_id, "reason": reason, "at": yolo.now()})
+    if state.get("repo_card") == card_id:
+        state["repo_card"] = None
+        if state.get("repo"):
+            gitops.return_to_session(Path(state["repo"]), state["branch"])
+    events.emit("yolo_parked", card=card_id, reason=reason)
+
+
+def end(vault_root: Path, state: dict, reason: str) -> None:
+    """stop <reason>: backlog_empty finishes (and archives) the session; anything else stops it,
+    keeping yolo.json for resume."""
+    finished = reason == "backlog_empty"
+    state["status"] = yolo.STATUS_FINISHED if finished else yolo.STATUS_STOPPED
+    state["stop_reason"] = reason
+    events.emit("yolo_stopped", reason=reason, finished=finished)
+    if finished:
+        yolo.archive(vault_root, state)
+    else:
+        yolo.save(vault_root, state)
+
+
+def step(vault_root: Path, *, as_identity: str | None = None, busy: frozenset[str] = frozenset()) -> Action:
+    """One turn of the machine under the vault lock: park what has to go, measure the budget,
+    decide, and apply a stop. Returns the action (for --run, or to print for `yolo next`)."""
+    with lock.vault_lock(vault_root, "yolo next", actor="agent"):
+        state = read_state(vault_root)
+        if state.get("status") == yolo.STATUS_RUNNING:
+            data = canvas.load(vault_root)
+            for card_id, reason in to_park(vault_root, state, data):
+                if card_id not in busy:
+                    park(vault_root, state, card_id, reason, data)
+            yolo.save(vault_root, state)
+        level = budget_level(vault_root, state) if state.get("status") == yolo.STATUS_RUNNING else yolo_budget.OK
+        action = decide(vault_root, state, as_identity=as_identity, busy=busy, budget=level)
+        if action.kind == STOP and state.get("status") == yolo.STATUS_RUNNING and not busy:
+            end(vault_root, state, action.reason)
+        return action
+
+
+def read_state(vault_root: Path) -> dict:
+    session = yolo.load(vault_root)
+    if session is None:
+        raise HistosError("no yolo session -- the human starts one with 'histos yolo start'")
+    return session.state

@@ -365,7 +365,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 1
 
     for group in result.groups:
-        print(f"{group.label} ({len(group.cards)})")
+        by_agents = sum(1 for c in group.cards if (c.approved_by or "").startswith(operations.AGENT_PREFIX))
+        agents_note = f", {by_agents} by agents" if by_agents else ""
+        print(f"{group.label} ({len(group.cards)}{agents_note})")
         for c in group.cards:
             desc = f"  -- {c.description}" if c.description else ""
             worker = f" [{c.worker}]" if c.worker else ""
@@ -457,6 +459,8 @@ def _routing_label(c: operations.CardSummary) -> str:
     if c.token_usage is not None and c.token_usage.status != tokens.STATUS_NO_TRANSCRIPTS:
         parts.append(f"{tokens.format_token_count(c.token_usage.total_tokens)} tok")
         parts.append(tokens.format_cost(c.token_usage.cost_usd))
+    if c.approved_by and c.approved_by.startswith(operations.AGENT_PREFIX):
+        parts.append(f"approved by {c.approved_by}")  # what yolo closed, for the human to look at
     return " · ".join(parts)
 
 

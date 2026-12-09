@@ -39,6 +39,18 @@ histos guide propose PROJECT.md --file new.md           # proposes a change to P
 histos diff cap1                                        # evals passed + diff against the pending proposal
 histos validate                                         # canvas, frontmatter, config, evals and the event log
 histos doctor [--json]                                  # read-only vault health check and exact fix commands
+histos yolo review cap1 --reviewer r1 --approve         # (v4.0, yolo only) an agent reviewer's decision on a card
+histos yolo review cap1 --reviewer r1 --reject --feedback "..."
+                                                        # it didn't build: refused, with no bypass, outside a
+                                                        # running yolo session, for an identity the human didn't
+                                                        # declare as reviewer, for any identity that worked on the
+                                                        # card, without passing evals, with content/ changed by
+                                                        # hand, or for a rejection without feedback
+histos yolo next --as b1                                # (v4.0, yolo without --run) the one next action for
+                                                        # you: build <card>, review <card>, wait or stop <reason>
+histos yolo park cap1 --as b1 --reason "..."            # (builder) sets your card aside for the human, e.g. it
+                                                        # needs PROJECT.md or a protected file
+histos yolo status                                      # the session: cards, budget, branch, what's running
 ```
 
 ## The human's commands
@@ -63,6 +75,17 @@ histos arrange [--no-set-aside-done] [--no-prune-redundant]
                                                         # re-lays out the WHOLE board: dependency columns, no
                                                         # arrow across a card, "Not connected" and "Done" groups,
                                                         # redundant arrows removed; old layout -> project.canvas.bak
+histos yolo start --repo ../app --budget-tokens 2000000 --run [--model reasoning="Opus 5.5"]
+                                                        # (v4.0, needs a terminal: type the vault's name) Histos
+                                                        # works the Backlog itself with ~/.histos/workers.json on
+                                                        # the branch 'yolo', never main: builds, has another model
+                                                        # review, integrates with trailers, pushes; stops at the
+                                                        # budget. Without --run, declare --orchestrator, --builder
+                                                        # and --reviewer and your agent walks it with 'yolo next'
+histos yolo stop [--finish]                             # stops it (no terminal needed); --finish closes it for good
+histos yolo resume [--budget-tokens N]                  # (needs a terminal) picks a stopped or cut session up:
+                                                        # never discards uncommitted work, hands cards to a fresh
+                                                        # builder, retries a pending push
 histos archive [ID...] [--all-done] [--name archive.canvas] [--dry-run]
                                                         # moves Approved cards with no open dependents into an
                                                         # archive canvas while keeping content and history intact

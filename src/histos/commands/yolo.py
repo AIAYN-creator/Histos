@@ -1,0 +1,338 @@
+"""`histos yolo ...`: start, stop, status, next, park, resume (and review, in review.py).
+
+start and resume are the human's and need an interactive terminal where the vault's name is
+typed: an agent session runs commands without a TTY, so it can't start yolo by accident (a
+barrier, not an OS guarantee -- see docs/trust-model.md). stop needs no TTY: stopping must
+always be easy.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .. import canvas, config, events, frontmatter, gitops, lock, operations, pauses, workers, yolo, yolo_budget, yolo_ops
+from ..errors import HistosError
+from ._shared import _vault_root
+
+TIERS = ("fast", "exec", "reasoning")
+
+
+def _confirm(vault_root: Path) -> bool:
+    """The human types the vault's name in a real terminal."""
+    if not sys.stdin.isatty():
+        print("error: yolo start/resume need an interactive terminal (only the human starts yolo)", file=sys.stderr)
+        return False
+    try:
+        typed = input(f"Type the vault's name ({vault_root.name}) to confirm: ").strip()
+    except EOFError:
+        return False
+    if typed != vault_root.name:
+        print("error: that isn't the vault's name -- nothing started", file=sys.stderr)
+        return False
+    return True
+
+
+CONFIRM = _confirm  # tests swap it
+
+
+def _models(pairs: list[str]) -> dict[str, str]:
+    models = {}
+    for pair in pairs or []:
+        tier, sep, model = pair.partition("=")
+        if not sep or tier.strip() not in TIERS or not model.strip():
+            raise HistosError(f"--model takes TIER=MODEL with TIER one of {', '.join(TIERS)} (got '{pair}')")
+        models[tier.strip()] = model.strip()
+    return models
+
+
+def _budget(args, existing: dict | None = None) -> dict:
+    budget = dict(existing or {})
+    if args.budget_tokens is not None:
+        budget["tokens"] = args.budget_tokens
+    if args.budget_usd is not None:
+        budget["usd"] = args.budget_usd
+    if getattr(args, "reserve_pct", None) is not None:
+        budget["reserve_pct"] = args.reserve_pct
+    return budget
+
+
+def _allowed_workers(vault_root: Path) -> list[workers.Worker]:
+    registry = workers.load()
+    if registry is None:
+        raise HistosError(f"--run needs workers: write {workers.path()} (see docs/canvas-schema.md)")
+    cfg = config.load(vault_root)
+    allowed = {e.name for e in cfg.executors.allowed} if cfg and cfg.executors.enabled else set()
+    usable = [w for w in registry.workers if w.name in allowed]
+    if not usable:
+        raise HistosError("--run: no worker in workers.json is allowed in this vault (executors.allowed)")
+    return usable
+
+
+def cmd_yolo_start(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        existing = yolo.load(vault_root)
+        if existing is not None:
+            raise HistosError(f"a yolo session already exists ({existing.status}) -- 'histos yolo resume', "
+                              "or 'histos yolo stop --finish' to close it")
+        if pauses.current() is not None:
+            raise HistosError("a review pause is on -- end it before starting yolo")
+        if args.branch in gitops.PROTECTED:
+            raise HistosError(f"'{args.branch}' can't be the yolo branch")
+        repo = Path(args.repo).resolve()
+        models = _models(args.model)
+        budget = _budget(args)
+        if args.run:
+            usable = _allowed_workers(vault_root)
+            if any(w.metered for w in usable) and not (budget.get("tokens") or budget.get("usd")):
+                raise HistosError("--run with measured workers needs --budget-tokens or --budget-usd")
+            roles = {"orchestrator": ["histos"], "builder": [], "reviewer": []}
+        else:
+            if not (args.builder and args.reviewer and args.orchestrator):
+                raise HistosError("without --run, declare --orchestrator, --builder and --reviewer")
+            if not (budget.get("tokens") or budget.get("usd")):
+                raise HistosError("yolo needs --budget-tokens or --budget-usd: without it nothing stops the loop")
+            if not yolo_budget.sources_for(vault_root, config.load(vault_root)):
+                raise HistosError("no token source to measure the budget with (no_token_source)")
+            roles = {"orchestrator": args.orchestrator, "builder": args.builder, "reviewer": args.reviewer}
+        gitops.assert_clean(repo)
+        base = gitops.head(repo)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if not CONFIRM(vault_root):
+        return 1
+
+    state = {
+        "version": yolo.FORMAT_VERSION, "session_id": yolo.new_session_id(), "status": yolo.STATUS_RUNNING,
+        "stop_reason": None, "started_at": yolo.now(), "started_by": "human", "resumed_at": [],
+        "repo": str(repo), "branch": args.branch, "base_commit": base, "run": bool(args.run),
+        "roles": roles, "models": models, "budget": budget, "cards": {}, "parked": [], "repo_card": None,
+        "push_pending": False,
+    }
+    try:
+        gitops.ensure_session_branch(repo, args.branch, base)
+        with lock.vault_lock(vault_root, "yolo start", actor="human"):
+            yolo.save(vault_root, state)
+            events.emit("yolo_started", session=state["session_id"], branch=args.branch, run=bool(args.run),
+                        budget=budget, models=models)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"yolo session {state['session_id']} started on branch '{args.branch}'"
+          + (" -- Histos runs it (--run)" if args.run else " -- your agent walks it with 'histos yolo next --as <id>'"))
+    if args.run:
+        from .. import yolo_run
+        return yolo_run.run(vault_root)
+    return 0
+
+
+def cmd_yolo_stop(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        with lock.vault_lock(vault_root, "yolo stop", actor="human"):
+            state = yolo_ops.read_state(vault_root)
+            if state["status"] == yolo.STATUS_RUNNING or args.finish:
+                state["status"] = yolo.STATUS_FINISHED if args.finish else yolo.STATUS_STOPPED
+                state["stop_reason"] = "human"
+                events.emit("yolo_stopped", reason="human", finished=bool(args.finish))
+                if args.finish:
+                    target = yolo.archive(vault_root, state)
+                    print(f"yolo session closed and kept in {target.name}")
+                    return 0
+                yolo.save(vault_root, state)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print("yolo session stopped -- 'histos yolo resume' picks it up again")
+    return 0
+
+
+def _running_workers(vault_root: Path, since: str) -> list[str]:
+    open_runs: dict[tuple, dict] = {}
+    for e in events.read(vault_root):
+        if not events.at_or_after(e.get("ts"), since) or e.get("event") not in ("worker_started", "worker_finished"):
+            continue
+        d = e.get("data") or {}
+        key = (e.get("card"), d.get("identity"))
+        if e["event"] == "worker_started":
+            open_runs[key] = d
+        else:
+            open_runs.pop(key, None)
+    return [f"{card} <- {d.get('identity')} on {d.get('host')}" for (card, _), d in open_runs.items()]
+
+
+def _same_model_reviews(vault_root: Path, state: dict) -> list[str]:
+    registry = workers.load() if state.get("run") else None
+    if registry is None:
+        return []
+    out = []
+    for card_id, entry in (state.get("cards") or {}).items():
+        built = {i.split(":")[0] for i in entry.get("builders") or []}
+        reviewed = {i.split(":")[0] for i in entry.get("reviewers") or []}
+        if built & reviewed:
+            out.append(card_id)
+    return out
+
+
+def cmd_yolo_status(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        session = yolo.load(vault_root)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if session is None:
+        print("no yolo session")
+        return 0
+    s = session.state
+    data = canvas.load(vault_root)
+    color = {c["id"]: c["color"] for c in canvas.cards(data)}
+    print(f"yolo {s['session_id']}: {s['status']}" + (f" ({s.get('stop_reason')})" if s.get("stop_reason") else ""))
+    print(f"  branch: {s.get('branch')} in {s.get('repo')}" + ("  [push pending]" if s.get("push_pending") else ""))
+    print(f"  mode: {'--run (Histos runs the workers)' if s.get('run') else 'agent walks it with yolo next'}")
+    if s.get("budget"):
+        try:
+            sources = yolo_ops.budget_sources(vault_root, s)
+            u = yolo_budget.measure(vault_root, s["started_at"], sources)
+            parts = []
+            if s["budget"].get("tokens"):
+                parts.append(f"{u.tokens:,} of {s['budget']['tokens']:,} tokens")
+            if s["budget"].get("usd"):
+                parts.append(f"${u.usd:.2f} of ${s['budget']['usd']:.2f}" + (" (some usage unpriced)" if u.unpriced else ""))
+            print(f"  budget: {'; '.join(parts)} -- {yolo_budget.check(s['budget'], u)}")
+        except HistosError as e:
+            print(f"  budget: can't measure ({e})")
+    for role in yolo.ROLES:
+        if s["roles"].get(role):
+            print(f"  {role}: {', '.join(s['roles'][role])}")
+    if s.get("repo_card"):
+        print(f"  working tree owned by: {s['repo_card']}")
+    for card_id, entry in (s.get("cards") or {}).items():
+        state_name = operations.STATE_NAMES.get(color.get(card_id), "?")
+        print(f"  - {card_id}: {state_name}" + (f", commit {entry['commit'][:8]}" if entry.get("commit") else ""))
+    for p in s.get("parked") or []:
+        print(f"  parked: {p['card']} ({p['reason']})")
+    running = _running_workers(vault_root, s["started_at"])
+    if running:
+        print("  running now: " + "; ".join(running))
+    decisions = [cid for cid in (s.get("cards") or {}) if cid.startswith("dec-") and color.get(cid) == canvas.APPROVED]
+    if decisions:
+        print(f"  decisions approved by agents -- read them before merging: {', '.join(decisions)}")
+    same = _same_model_reviews(vault_root, s)
+    if same:
+        print(f"  warning: reviewed with the same model that built them: {', '.join(same)}")
+    return 0
+
+
+def cmd_yolo_next(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        state = yolo_ops.read_state(vault_root)
+        if state.get("run"):
+            raise HistosError("this session is run by Histos (--run): there's no 'next' to ask for")
+        action = yolo_ops.step(vault_root, as_identity=args.as_identity)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(action)
+    return 0
+
+
+def cmd_yolo_park(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        with lock.vault_lock(vault_root, f"yolo park {args.id}", actor="agent"):
+            state = yolo_ops.read_state(vault_root)
+            if state["status"] != yolo.STATUS_RUNNING:
+                raise HistosError("the yolo session isn't running")
+            data = canvas.load(vault_root)
+            card = canvas.find_card(data, args.id)
+            if card is None:
+                raise HistosError(f"card '{args.id}' doesn't exist")
+            holder = frontmatter.read(canvas.card_file_path(vault_root, card))[0].get(operations.WORKER_KEY)
+            if holder != args.as_identity:
+                raise HistosError(f"only the builder working on '{args.id}' parks it (worker: {holder})")
+            yolo_ops.park(vault_root, state, args.id, args.reason.strip(), data)
+            yolo.save(vault_root, state)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"'{args.id}' parked for the human: {args.reason.strip()}")
+    return 0
+
+
+def cmd_yolo_resume(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        state = yolo_ops.read_state(vault_root)
+        repo = Path(state["repo"])
+        if not gitops.is_clean(repo):
+            raise HistosError(f"{repo} has uncommitted changes on '{gitops.current_branch(repo)}' -- "
+                              "nothing was discarded: look at them, commit or stash, then resume")
+        gitops.guard(repo, state["branch"], set(state.get("cards") or {}))
+        if state.get("run"):
+            _allowed_workers(vault_root)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if not CONFIRM(vault_root):
+        return 1
+
+    try:
+        with lock.vault_lock(vault_root, "yolo resume", actor="human"):
+            state = yolo_ops.read_state(vault_root)
+            state["budget"] = _budget(args, state.get("budget"))
+            state["status"], state["stop_reason"] = yolo.STATUS_RUNNING, None
+            state.setdefault("resumed_at", []).append(yolo.now())
+            yolo.save(vault_root, state)
+        if not state.get("run"):
+            _hand_over(vault_root, state)
+        if state.get("push_pending"):
+            pushed = gitops.push(repo, state["branch"])
+            with lock.vault_lock(vault_root, "yolo resume", actor="human"):
+                state = yolo_ops.read_state(vault_root)
+                state["push_pending"] = not pushed
+                yolo.save(vault_root, state)
+        with lock.vault_lock(vault_root, "yolo resume", actor="human"):
+            events.emit("yolo_resumed", session=state["session_id"])
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"yolo session {state['session_id']} resumed")
+    if state.get("run"):
+        from .. import yolo_run
+        return yolo_run.run(vault_root)
+    return 0
+
+
+def _hand_over(vault_root: Path, state: dict) -> None:
+    """Without --run: the session's In progress cards go to a declared builder that hasn't
+    touched them, with --takeover (the --run loop does the same on its own)."""
+    data = canvas.load(vault_root)
+    session = yolo.load(vault_root)
+    for card_id in list(state.get("cards") or {}):
+        card = canvas.find_card(data, card_id)
+        if card is None or card["color"] != canvas.IN_PROGRESS:
+            continue
+        meta = frontmatter.read(canvas.card_file_path(vault_root, card))[0]
+        hands = operations.hands_on(vault_root, card_id, meta, session)
+        fresh = next((b for b in state["roles"]["builder"] if b not in hands), None)
+        if fresh is None:
+            continue  # every builder touched it: it waits for the human
+        result = yolo_ops.cli(vault_root, "assign", card_id, "--worker", fresh, "--takeover")
+        if result.code != 0:
+            raise HistosError(result.err.strip() or f"can't hand '{card_id}' over")
+        with lock.vault_lock(vault_root, "yolo resume", actor="human"):
+            st = yolo_ops.read_state(vault_root)
+            yolo.card_entry(st, card_id)["builders"].append(fresh)
+            yolo.save(vault_root, st)
+
+
+def cmd_yolo(args: argparse.Namespace) -> int:
+    from .review import cmd_yolo_review
+
+    handlers = {"start": cmd_yolo_start, "stop": cmd_yolo_stop, "status": cmd_yolo_status, "next": cmd_yolo_next,
+                "park": cmd_yolo_park, "resume": cmd_yolo_resume, "review": cmd_yolo_review}
+    return handlers[args.yolo_action](args)

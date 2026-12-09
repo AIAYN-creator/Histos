@@ -263,6 +263,70 @@ Before you leave, let it get the queue ready: classify the cards, propose their 
 
 How much of this is enforced and how much is convention: see the [trust model](trust-model.md).
 
+## Yolo mode
+
+Yolo (v4.0) lets agents build *and* review the whole backlog without you, on a separate branch of your code repository, until the backlog is empty or a token budget runs out. You start it, you read what it did, you merge it. The rules it follows: [trust model](trust-model.md).
+
+There are two ways to run it, and only the second needs anything installed:
+
+- **Your agent session walks it** (no `--run`). Start the session in your terminal declaring its identities, then tell your usual agent (Claude Code, Antigravity…) to work in yolo. It asks `histos yolo next --as <id>` for the one next action and hands cards to its builder and reviewer subagents; reviewers decide with `histos yolo review`. The session has to stay open.
+- **Histos walks it** (`--run`). Histos runs headless CLI workers itself, one process per card, so you can close everything and leave it overnight. That needs each CLI installed and signed in on this machine (Claude Code's `claude`, for instance — the same subscription as the desktop app). Gemini with a personal Google account now goes through Antigravity CLI (`agy`), whose print mode takes the prompt as an argument rather than on stdin; it needs a small wrapper that isn't part of v4.0 yet.
+
+### 1. Tell Histos how to run each worker
+
+`~/.histos/workers.json` — in your user folder, never in a vault, written only by you:
+
+```json
+{
+  "version": 1,
+  "workers": [
+    {
+      "name": "claude",
+      "type": "cli-headless",
+      "command": ["claude", "-p"],
+      "models": ["Opus 5.5"],
+      "max_concurrency": 1,
+      "timeout_sec": 1800,
+      "host": "laptop",
+      "token_source": {"kind": "claude-code"}
+    }
+  ]
+}
+```
+
+`command` is an argument list, never a shell line; the prompt arrives on stdin. Check your CLI's own `--help` for its non-interactive flags. Each worker needs a way to measure its tokens: `claude-code` reads Claude Code's transcripts, `generic-jsonl` reads a usage log you point it to (for a CLI with no transcripts, a small wrapper script can write one), and `unmetered` — with a `reason` — is for an open model on your own hardware. A worker that can't be measured and isn't `unmetered` is refused. The full format: [canvas-schema.md](canvas-schema.md). `histos doctor` checks the file.
+
+### 2. Allow them in the vault
+
+The same names under `executors.allowed` in `histos.config.yaml`, with `enabled: true`. Both keys are needed: `workers.json` says *how*, the vault says *whether*. Allow at least two workers on different models, so a card is never reviewed by the model that built it.
+
+### 3. Start it
+
+```
+histos yolo start --run --repo ../app --budget-tokens 2000000 --model reasoning="Opus 5.5"
+```
+
+In a real terminal: it asks you to type the vault's name, so no agent can start one by accident. `--branch` picks the branch (default `yolo`, never `main` or `master`), `--budget-usd` a cost limit, `--reserve-pct` when to stop taking new cards (default: with 10 % left). Without `--run`, declare `--orchestrator`, `--builder` and `--reviewer` instead.
+
+### 4. Follow it, stop it, pick it up
+
+- `histos yolo status`, from any terminal: cards, budget, branch, what's running right now.
+- **What the budget counts:** with `--run`, the tokens of the workers' own runs, read from their logs (for Claude Code, only the transcripts of sessions that ran in the repository or in a yolo scratch folder, so your other Claude sessions don't count). Cache reads count as tokens like any other: a CLI agent re-reads its whole context on every turn, so a small card can take a few hundred thousand tokens. Without `--run`, everything your agent session spends counts.
+- **Ctrl+C** once: running workers finish, then it stops. Twice: they're killed, child processes included. `histos yolo stop` stops it from another terminal; `--finish` closes it for good.
+- `histos yolo resume` (a terminal again) picks up a stopped or cut session, after a dead battery too. It never throws away uncommitted work: if a card branch has some, it stops and leaves the decision to you. Raise the budget with `--budget-tokens`.
+
+### 5. Before you merge
+
+- **The decision cards** (`dec-`) an agent approved: `histos yolo status` lists them apart. Read them first: they shape everything after.
+- **The branch:** one merge commit per code card, with its trailers (`Reviewed-by: agent:…`). Open one pull request `yolo` → `main` and review it like any other.
+- **A card you don't want:** `git revert -m 1 <its merge commit>` on the yolo branch before merging.
+
+### Parked cards
+
+A card yolo couldn't finish — three spent attempts, three rejections, or a change only you can make (a guide, the config, the evals, the plan) — goes back to Backlog with a `status_note` saying why, and the session leaves it alone. Its card branch is kept. Fix what it needed (`histos describe`, a guide change) and work it normally, or leave it for your next session.
+
+A proposal that got no valid review in three tries (the reviewer's run failed, or its answer had no readable verdict) stays in **Proposal pending review** for you to review yourself; its work is on its card branch, which yolo didn't merge. Why an output was refused: `.histos/yolo/rejected/`.
+
 ## Upgrading a vault from v2
 
 ```bash

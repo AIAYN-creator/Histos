@@ -9,6 +9,10 @@ def _isolated_histos_home(tmp_path_factory, monkeypatch):
     """Every test records its vaults in a throwaway HISTOS_HOME, never in the real ~/.histos.
     It's an env var, so the subprocesses the slow tests start inherit it too."""
     monkeypatch.setenv("HISTOS_HOME", str(tmp_path_factory.mktemp("histos-home")))
+    # Nor the developer's real Claude Code transcripts: `status` would read every one of them (618 MB
+    # on the maintainer's machine made the 2-second scale test take 4.7 s). Tests that need
+    # transcripts point HISTOS_CLAUDE_DIR at their own.
+    monkeypatch.setenv("HISTOS_CLAUDE_DIR", str(tmp_path_factory.mktemp("no-claude-transcripts")))
 
 
 @pytest.fixture
