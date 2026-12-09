@@ -178,7 +178,7 @@ executors:
 ```
 
 - Strict validation (`additionalProperties: false` on `executors` and each item in `allowed`): when `enabled: true`, `allowed` must contain at least one entry with unique, whitespace-free names.
-- Guard by default: if `executors:` is absent or `enabled: false`, `histos model` refuses `--executor`, `--proposed-executor`, and `--approved-executor` with `HistosError` explaining how to enable it. Histos still never calls external models, APIs, or CLI runners itself.
+- Guard by default: if `executors:` is absent or `enabled: false`, `histos model` refuses `--executor`, `--proposed-executor`, and `--approved-executor` with `HistosError` explaining how to enable it. Outside a `histos yolo start --run` session Histos never calls external models, APIs, or CLI runners itself.
 - **Privacy warning for free tiers (`pricing_tier: free`):** free-tier executors print a warning whenever proposed or approved, reminding you that providers may use submitted prompts or repository context for model training — do not enable `pricing_tier: free` executors in private or confidential vaults.
 
 **Tiers are fixed:** `fast`, `exec` and `reasoning` must each appear exactly once — the file tunes their rules, not which tiers exist. Histos never maps a tier to a model: the agent does, for its own platform.
