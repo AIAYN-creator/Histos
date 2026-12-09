@@ -28,6 +28,7 @@ a = Analysis(
     datas=[
         (os.path.join(root, "src", "histos", "schema"), "histos/schema"),
         (os.path.join(root, "src", "histos", "templates"), "histos/templates"),
+        (os.path.join(root, "src", "histos", "assets"), "histos/assets"),
         (os.path.join(root, "src", "histos", "gui", "web"), "histos/gui/web"),
     ],
     hiddenimports=[],
