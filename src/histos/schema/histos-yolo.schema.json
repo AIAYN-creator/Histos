@@ -28,6 +28,7 @@
     "repo": { "type": "string" },
     "branch": { "type": "string", "minLength": 1, "not": { "enum": ["main", "master"] } },
     "base_commit": { "type": "string" },
+    "push_pending": { "type": "boolean", "description": "The last push of the yolo branch failed (e.g. no network); retried on the next commit or on resume." },
     "roles": {
       "type": "object",
       "description": "The identities the human declared when starting the session. One identity, one role.",
