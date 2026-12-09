@@ -42,7 +42,7 @@ EVENTS = frozenset({
     "card_created", "dependency_added", "dependency_removed", "described", "assigned", "unassigned",
     "classified", "model_proposed", "model_approved", "model_cleared",
     "executor_proposed", "executor_approved", "executor_cleared",
-    "proposed", "proposal_refused", "approved", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done", "yolo_committed", "worker_started", "worker_finished", "output_rejected",
+    "proposed", "proposal_refused", "approved", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done", "yolo_committed", "worker_started", "worker_finished", "output_rejected", "yolo_started", "yolo_resumed", "yolo_stopped", "yolo_parked",
     "guide_proposed", "guide_approved", "guide_rejected",
     "plan_proposed", "plan_approved", "plan_rejected",
     "arranged", "archived", "state_recomputed", "undone",

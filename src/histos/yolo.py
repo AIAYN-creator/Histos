@@ -1,15 +1,19 @@
-"""Reading the yolo session state (.histos/yolo.json).
+"""The yolo session state (.histos/yolo.json).
 
 A yolo session is started only by the human (`histos yolo start`); while it runs, agent
-reviewers may approve or reject cards, never the identity that built them. This module only
-reads the state: writing it is the yolo runner's job. A state file that exists but can't be
-read is an error, never "no session" -- a broken file must not silently look like one.
+reviewers may approve or reject cards, never the identity that built them. A state file that
+exists but can't be read is an error, never "no session" -- a broken file must not silently look
+like one. Only histos commands write it, always inside the vault lock (`save` assumes the caller
+holds it). A stopped session keeps yolo.json so it can be resumed; a finished one is archived as
+yolo-<session_id>.json and yolo.json goes away.
 
 It imports nothing from operations.py, so operations.py can import it.
 """
 from __future__ import annotations
 
 import json
+import secrets
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,11 +21,14 @@ from jsonschema import Draft202012Validator
 
 from . import events, validation
 from .errors import HistosError
+from .fsutil import write_text_atomic
 
 STATE_FILENAME = "yolo.json"
 FORMAT_VERSION = 1
 ROLES = ("orchestrator", "builder", "reviewer")
 STATUS_RUNNING = "running"
+STATUS_STOPPED = "stopped"
+STATUS_FINISHED = "finished"
 SCHEMA_FILENAME = "histos-yolo.schema.json"
 
 
@@ -31,6 +38,7 @@ class YoloSession:
     status: str
     roles: dict[str, tuple[str, ...]]
     cards: dict[str, dict] = field(default_factory=dict)
+    state: dict = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def running(self) -> bool:
@@ -87,6 +95,10 @@ def load(vault_root: Path) -> YoloSession | None:
             f"this histos reads version {FORMAT_VERSION}"
         )
     errors = validate_state(state)
+    if not errors and not state.get("run"):
+        for role in ("builder", "reviewer"):
+            if not state["roles"].get(role):
+                errors.append(f"roles/{role}: a session without --run needs at least one {role}")
     if errors:
         raise HistosError(f"the yolo state {path} is not valid:\n" + "\n".join(f"  - {e}" for e in errors))
     return YoloSession(
@@ -94,6 +106,7 @@ def load(vault_root: Path) -> YoloSession | None:
         status=state["status"],
         roles={role: tuple(state["roles"].get(role, [])) for role in ROLES},
         cards=dict(state.get("cards") or {}),
+        state=state,
     )
 
 
@@ -101,3 +114,52 @@ def active_session(vault_root: Path) -> YoloSession | None:
     """The running session, or None (no state file, or a stopped/finished one)."""
     session = load(vault_root)
     return session if session is not None and session.running else None
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def new_session_id() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
+
+
+def save(vault_root: Path, state: dict) -> None:
+    """Validates and writes the state atomically. The caller holds the vault lock."""
+    state["updated_at"] = now()
+    errors = validate_state(state)
+    if errors:
+        raise HistosError("refusing to write an invalid yolo state:\n" + "\n".join(f"  - {e}" for e in errors))
+    path = state_path(vault_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+
+
+def archive(vault_root: Path, state: dict) -> Path:
+    """A finished session: kept as yolo-<session_id>.json, and no session is active any more."""
+    target = state_path(vault_root).with_name(f"yolo-{state['session_id']}.json")
+    state["updated_at"] = now()
+    write_text_atomic(target, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+    state_path(vault_root).unlink(missing_ok=True)
+    return target
+
+
+def card_entry(state: dict, card_id: str) -> dict:
+    """The session's record of a card, created on first touch."""
+    return state.setdefault("cards", {}).setdefault(
+        card_id, {"builders": [], "attempts": 0, "rejections": 0, "branch": None, "commit": None})
+
+
+def parked_ids(state: dict) -> set[str]:
+    return {p["card"] for p in state.get("parked") or []}
+
+
+def next_identity(state: dict, worker: str, role: str) -> str:
+    """<worker>:build:<n> or <worker>:review:<n>, added to the role: one identity per execution."""
+    kind = {"builder": "build", "reviewer": "review"}[role]
+    counters = state.setdefault("counters", {})
+    key = f"{worker}:{kind}"
+    counters[key] = counters.get(key, 0) + 1
+    identity = f"{key}:{counters[key]}"
+    state["roles"].setdefault(role, []).append(identity)
+    return identity
