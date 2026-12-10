@@ -117,8 +117,10 @@ The canvas only holds the map — the content lives in `content/<id>.md`, with i
 | **v3.4** | ✅ shipped | token cost per card, "waiting for you" notifications, `histos undo`, the desktop app catches up |
 | **v3.5** | ✅ shipped | other model providers (`--executor`), opt-in per vault with free-tier privacy warnings, measured like any other model |
 | **v4.0** | ✅ shipped | yolo mode: agents build *and* review the whole backlog, on a separate branch, until a token budget runs out |
-| **v4.1** | 🔧 next | workers over HTTP: an open model on another machine (Ollama, llama-server) works the queue |
+| **v4.1** | 🔧 next | a home server works the queue: an open model on a CPU, 24/7, the vault mirrored to the laptop |
 | **v4.2** | 📋 planned | a phone or email notification when a yolo session stops, with what to look at |
+| **v4.3** | 📋 planned | a ladder of models (7B, 14B, frontier), batch review, the desktop app on a remote vault, Gemini as a worker |
+| **v4.4** | 📋 planned | long calculations as oracles (quantum chemistry first): exclusive workers, numbers with a source |
 
 Details and the ideas beyond: [docs/roadmap.md](docs/roadmap.md).
 

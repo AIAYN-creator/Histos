@@ -4,9 +4,17 @@ What's coming, what shipped, and the ideas and questions behind it. Every releas
 
 ## Next
 
-### v4.1: workers over HTTP
+### v4.1: a home server works the queue
 
-Workers that aren't a CLI on this machine: an `openai-http` adapter for Ollama or llama-server on another computer (a Linux box reached over Tailscale), so an open model on your own hardware can work the queue all night. The design is open in `dec-http-worker`: the request format, `AGENTS.md` as an immutable system message so the server's KV cache is reused, and a unified-diff contract for code cards, since a remote model can't write to the repository directly.
+An old desktop with no GPU, on 24/7, running an open model with llama.cpp: tokens without a quota, at the speed of a CPU. The design, settled in `dec-remote-host`: **move the orchestrator, not the work.** Histos runs `yolo start --run` on the server; the laptop is where the human plans, reviews and merges, and it can be closed or asleep the whole night.
+
+- **One writer of the vault: the server.** Histos commits and pushes the vault after every step, so git is its history, backup and transport, never a database with two writers (`events.jsonl` stays conflict-free). The human and their agent write through `ssh <server> histos ...`; starting yolo still needs `ssh -t` and the vault's name typed in, so no agent can do it. On the laptop the vault is a read-only mirror — [Syncthing](https://syncthing.net/) (send-only on the server, receive-only on the laptop) to watch the canvas move live in Obsidian, git for the history — and a `.histos/remote.json` marker makes every Histos command there refuse to write and point to `ssh`.
+- **The local model has no tools: it answers in text.** A multi-turn tool-using agent would crawl on a CPU, and a model that can't run anything is also the safe one. Histos builds a closed context (`cod-context-pack`: the card, the files it names, its dependencies, the previous error, with a size cap) and the model answers with SEARCH/REPLACE edit blocks in `## Output` (`cod-edit-blocks`), which small models get right far more often than unified diffs with line numbers. Histos applies them only when each search text matches exactly once; otherwise the attempt is spent and the feedback says which block failed.
+- **An `openai-http` worker** (`cod-http-adapter`) for llama-server on `127.0.0.1`: `unmetered`, long timeouts, `--cache-reuse` so the fixed part of the prompt isn't recomputed. One model loaded at a time; reviews run in batches. The default model is a non-abliterated coder model, picked by measuring on the real machine; an uncensored one is just a card's `approved_model`, nothing new.
+- **The oracle is an eval** (`cod-oracle-eval`): a command in `histos.config.yaml` (`oracle: "python -m pytest -q"`), so only the human defines it — never a request, never a card. It runs on the card's branch; the test files are protected by hash like `content/`, so a model that edits a test loses the attempt; a failure's last lines become the next attempt's feedback. The oracle is the one thing that runs model-written code, so the server guide runs it as an unprivileged user with no network (`systemd-run`), a server setting, not a Histos sandbox.
+- **Review:** the oracle first, a second local model of another family as reviewer, the human's `yolo` → `main` pull request last. What the server can't get through is parked for a frontier model on the laptop.
+- **GitHub locks `main`:** the server pushes with a deploy key, and a repository ruleset lets nobody but the human update `main`.
+- **A server guide** (`doc-v410`): building llama.cpp, systemd units, Tailscale, the deploy key, the ruleset, the oracle's user. Realistic numbers for 24 GB of DDR3 without AVX2: a 7B model at a few tokens per second, 5–8 minutes per attempt, small well-cut cards.
 
 ### v4.2: end-of-session notifications
 
@@ -17,12 +25,29 @@ For leaving the loop running overnight: if it stops at 1 a.m., hear about it the
 - **Settings in `~/.histos/notify.json`**, outside the vault and the repository like `workers.json`, so someone else's vault can't plant a webhook. The file already holds the desktop notifications' mute; it gains a `channels` list. Secrets (a Gmail app password, a Telegram bot token) are never stored in it: it names the environment variable that holds them.
 - **Channels, Python's standard library only:** [ntfy](https://ntfy.sh) for a phone push with no account (anyone who knows a public topic's name can read it, so use a long random topic or a self-hosted ntfy; `detail: "minimal"` sends only the reason and the counts); Gmail over SMTP for a longer, searchable summary; Telegram.
 - **Never breaks the session:** with no network, the notification fails quietly, `notify_failed` goes into `events.jsonl`, and neither the state nor git is touched. A 10-second timeout per channel.
-- **Readable in ten seconds from a phone:** the stop reason and branch; cards integrated, parked and pending; total time and tokens against the budget; and for the last failed card, its id, outcome, `detail` and the last 15 lines of its output. `events.jsonl` never stores a worker's output, on purpose, so v4.2 would keep that tail in a local `.histos/yolo/last-failure.txt`, overwritten each time.
+- **Readable in ten seconds from a phone:** the stop reason and branch; cards integrated, parked and pending; total time and tokens against the budget; and for the last failed card, its id, outcome, `detail` and the last 15 lines of its output. `events.jsonl` never stores a worker's output, on purpose; v4.0 already keeps the last refused output of each card in `.histos/yolo/rejected/`, and v4.2 would do the same for the last failed run.
+
+### v4.3: the model ladder
+
+- **Escalation:** a 7B model, then a 14B one on what it couldn't do, then parked as `frontier` for the laptop — each rung with its own attempts.
+- **Batch review** when the human opens the laptop: the proposals and parked cards of the night, one sitting.
+- **The desktop app on a remote vault:** it shows the mirror today, but its approve and reject buttons write locally; they would go over `ssh` instead.
+- **Gemini as a worker** through Antigravity CLI (`agy`), whose print mode takes the prompt as an argument: a small wrapper sends it as `stream-json` on stdin and records its usage for `generic-jsonl`.
+
+### v4.4: long calculations as oracles
+
+For cards whose result is a computation, not code — quantum chemistry first (Gaussian), but nothing in Histos knows what Gaussian is.
+
+- **`calc-` cards:** the model writes the input from a template a `dec-` card fixed; a fast static check (a parser, RDKit) runs before any long job; **the calculation is the oracle**; a results parser turns its output into JSON; the proposal is that JSON plus the model's reading of it.
+- **Exclusive workers:** a worker can declare `"exclusive": true`, and the host queue runs nothing else on that machine meanwhile, waiting for what's running to finish (stopping llama-server mid-answer would just lose the attempt). Oracles that take hours and survive a `resume`.
+- **Numbers with a source:** an eval that checks every figure in a proposal against the results JSON, with its unit. The model never writes a number; it copies one.
+- **Outside Histos, in a separate `histos-qc` repository:** the Gaussian wrapper (it stops and restarts llama-server through a polkit rule for that one unit, runs `g09` under `systemd-run`, keeps scratch in `tmpfs` only for small jobs and on the SSD with `MaxDisk` otherwise); input templates; a table of known errors fixed deterministically before any model is asked, with a retry cap and **separate rules for minima and transition states** (a minimum's fix applied to an oscillating TS slides it down to a reactant or product and still ends in `Normal termination`); and a [cclib](https://cclib.github.io/)-based parser that stores values already converted and rounded with their units (Hartree, kcal/mol, cm⁻¹; cclib's own energies are in eV) and checks the expected number of imaginary frequencies — 0 for a minimum, 1 for a TS, whose mode should also follow the reaction coordinate. Checkpoint and scratch files never go into git; logs go compressed or outside it, with their hash.
 
 ## Future directions
 
 Ideas for later versions, none committed yet — roughly from most to least likely:
 
+- **A bank of verified examples:** past solved cards retrieved (BM25, standard library) as few-shot examples for the local model, if the data show the same kinds of card coming back.
 - **More eval checks**, still deterministic: citation keys that resolve against a `references.bib`, links and images that exist, a maximum length per section, and — opt-in, for code projects — running the project's own test command on a proposal.
 - **Permissions for other agents.** Generate the equivalent of the Claude Code deny list for Codex CLI and Gemini CLI from the same rules.
 - **An MCP server** exposing the Histos commands as structured tools, so agents call them directly instead of through a shell — clearer for the agent, and a narrower surface than shell access.
