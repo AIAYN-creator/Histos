@@ -194,6 +194,7 @@ class Runner:
         def claim(st):
             identity = yolo.next_identity(st, worker.name, "builder")
             yolo.card_entry(st, card_id)["builders"].append(identity)
+            st.setdefault("identity_models", {})[identity] = worker.model_record(model)
             if repo_card:
                 st["repo_card"] = card_id
             claim.identity = identity
@@ -226,7 +227,7 @@ class Runner:
         context = yolo_ops.cli(self.vault, "context", card_id, "--for-subagent").out
         prompt = BUILDER_RULES.format(card=card_id, where=where) + "\n" + context
         future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "builder",
-                        worker, prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
+                        worker.using(model, self.aliases), prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
         self.running[future] = job
         return True
 
@@ -238,6 +239,9 @@ class Runner:
         builder_worker = self.registry.find((entry.get("builders") or ["?:"])[-1].split(":")[0])
         candidates = self.registry.reviewers_for(builder_worker, model, self.allowed, self.aliases) \
             if builder_worker else [w for w in self.registry.workers if w.name in self.allowed]
+        fixed = state.get("reviewer_model")
+        if fixed:
+            candidates = workers.serving([w for w in self.registry.workers if w.name in self.allowed], fixed, self.aliases)
         others = [w for w in candidates if builder_worker is None or w.name != builder_worker.name]
         if others:
             # Another model when there is one (the human's decision 1): if it's busy, the review
@@ -247,9 +251,11 @@ class Runner:
             lease = self.slots.try_acquire(worker, False)
             if lease is None:
                 continue
+            asked = fixed or worker.review_model(model, self.aliases)
 
             def claim(st):
                 identity = yolo.next_identity(st, worker.name, "reviewer")
+                st.setdefault("identity_models", {})[identity] = worker.model_record(asked)
                 yolo.card_entry(st, card_id).setdefault("reviewers", []).append(identity)
                 claim.identity = identity
             state = self._edit(f"review {card_id}", claim)
@@ -269,7 +275,7 @@ class Runner:
                 job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
                 cwd = Path(job.scratch.name)
             future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "reviewer",
-                            worker, prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
+                            worker.using(asked, self.aliases), prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
             self.running[future] = job
             return True
         return False

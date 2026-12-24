@@ -69,6 +69,14 @@ def _allowed_workers(vault_root: Path) -> list[workers.Worker]:
     return usable
 
 
+def _check_reviewer_model(vault_root: Path, model: str) -> None:
+    """With --run: someone must be able to review with it, or no card would ever be reviewed."""
+    cfg = config.load(vault_root)
+    if not workers.serving(_allowed_workers(vault_root), model, cfg.model_aliases if cfg else {}):
+        raise HistosError(f"--reviewer-model: no allowed worker can be asked for '{model}' -- it must serve it, "
+                          "and either use {model} in its command or declare a single model")
+
+
 def cmd_yolo_start(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
@@ -87,6 +95,8 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
             usable = _allowed_workers(vault_root)
             if any(w.metered for w in usable) and not (budget.get("tokens") or budget.get("usd")):
                 raise HistosError("--run with measured workers needs --budget-tokens or --budget-usd")
+            if args.reviewer_model:
+                _check_reviewer_model(vault_root, args.reviewer_model)
             roles = {"orchestrator": ["histos"], "builder": [], "reviewer": []}
         else:
             if not (args.builder and args.reviewer and args.orchestrator):
@@ -111,12 +121,14 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
         "roles": roles, "models": models, "budget": budget, "cards": {}, "parked": [], "repo_card": None,
         "push_pending": False, human_only.KEY: list(human_only.patterns(vault_root)),
     }
+    fixed = {"reviewer_model": args.reviewer_model} if args.reviewer_model else {}
+    state.update(fixed)
     try:
         gitops.ensure_session_branch(repo, args.branch, base)
         with lock.vault_lock(vault_root, "yolo start", actor="human"):
             yolo.save(vault_root, state)
             events.emit("yolo_started", session=state["session_id"], branch=args.branch, run=bool(args.run),
-                        budget=budget, models=models)
+                        budget=budget, models=models, **fixed)
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -167,10 +179,13 @@ def _same_model_reviews(vault_root: Path, state: dict) -> list[str]:
     registry = workers.load() if state.get("run") else None
     if registry is None:
         return []
+    known = state.get("identity_models") or {}  # 4.0.2 didn't record it: then, by worker
+
+    def models(identities):
+        return {(known.get(i) or {}).get("model") or i.split(":")[0] for i in identities or []}
     out = []
     for card_id, entry in (state.get("cards") or {}).items():
-        built = {i.split(":")[0] for i in entry.get("builders") or []}
-        reviewed = {i.split(":")[0] for i in entry.get("reviewers") or []}
+        built, reviewed = models(entry.get("builders")), models(entry.get("reviewers"))
         if built & reviewed:
             out.append(card_id)
     return out
@@ -223,6 +238,8 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
     for role in yolo.ROLES:
         if s["roles"].get(role):
             print(f"  {role}: {', '.join(s['roles'][role])}")
+    if s.get("reviewer_model"):
+        print(f"  reviewer model: {s['reviewer_model']}")
     if s.get("repo_card"):
         print(f"  working tree owned by: {s['repo_card']}")
     for card_id, entry in (s.get("cards") or {}).items():
@@ -259,6 +276,8 @@ def cmd_yolo_next(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(action)
+    if action.kind == yolo_next.REVIEW and state.get("reviewer_model"):  # on stderr, like the list below
+        print(f"reviewer model: {state['reviewer_model']}", file=sys.stderr)
     if action.reason == yolo.WAITING_FOR_HUMAN:  # on stderr: stdout is the one action, for whoever parses it
         print("left for the human: " + "; ".join(f"{x['card']} ({x['why']})" for x in action.left), file=sys.stderr)
     return 0
@@ -296,8 +315,11 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
             raise HistosError(f"{repo} has uncommitted changes on '{gitops.current_branch(repo)}' -- "
                               "nothing was discarded: look at them, commit or stash, then resume")
         gitops.guard(repo, state["branch"], set(state.get("cards") or {}))
+        reviewer_model = args.reviewer_model or state.get("reviewer_model")
         if state.get("run"):
             _allowed_workers(vault_root)
+            if reviewer_model:
+                _check_reviewer_model(vault_root, reviewer_model)
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -309,6 +331,8 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
             state = yolo_ops.read_state(vault_root)
             state["budget"] = _budget(args, state.get("budget"))
             state["status"], state["stop_reason"] = yolo.STATUS_RUNNING, None
+            if reviewer_model:
+                state["reviewer_model"] = reviewer_model
             for key in ("ended_at", "left", "usage"):  # what the stop recorded
                 state.pop(key, None)
             state.setdefault("resumed_at", []).append(yolo.now())

@@ -536,7 +536,7 @@ def approve(vault_root: Path, card_id: str) -> ApproveResult:
     return _approve_core(vault_root, card_id, APPROVED_BY_HUMAN)
 
 
-def _approve_core(vault_root: Path, card_id: str, approved_by: str) -> ApproveResult:
+def _approve_core(vault_root: Path, card_id: str, approved_by: str, **reviewer) -> ApproveResult:
     """approve's work, inside a lock its caller holds: the human's approve, or yolo_review."""
     data = _load_valid(vault_root)
     card = canvas.find_card(data, card_id)
@@ -572,7 +572,7 @@ def _approve_core(vault_root: Path, card_id: str, approved_by: str) -> ApproveRe
     card["color"] = canvas.APPROVED
     canvas.recompute_blocked(data)
     canvas.save(vault_root, data)
-    events.emit("approved", card=card_id, approved_by=approved_by, **events.size_of(body))
+    events.emit("approved", card=card_id, approved_by=approved_by, **reviewer, **events.size_of(body))
     return ApproveResult(card_id=card_id)
 
 
@@ -688,7 +688,7 @@ def reject(vault_root: Path, card_id: str, feedback: Optional[str] = None) -> Re
     return _reject_core(vault_root, card_id, feedback, APPROVED_BY_HUMAN)
 
 
-def _reject_core(vault_root: Path, card_id: str, feedback: Optional[str], rejected_by: str) -> RejectResult:
+def _reject_core(vault_root: Path, card_id: str, feedback: Optional[str], rejected_by: str, **reviewer) -> RejectResult:
     """reject's work, inside a lock its caller holds: the human's reject, or yolo_review."""
     data = _load_valid(vault_root)
     card = canvas.find_card(data, card_id)
@@ -703,7 +703,7 @@ def _reject_core(vault_root: Path, card_id: str, feedback: Optional[str], reject
     if proposal_path.exists():
         proposal_path.unlink()
 
-    events.emit("rejected", card=card_id, feedback=feedback, rejected_by=rejected_by)  # before the worker is cleared below
+    events.emit("rejected", card=card_id, feedback=feedback, rejected_by=rejected_by, **reviewer)  # before the worker is cleared below
     card["color"] = canvas.BACKLOG
     md_path = canvas.card_file_path(vault_root, card)
     if md_path.exists():
@@ -806,9 +806,10 @@ def yolo_review(vault_root: Path, card_id: str, reviewer_id: str, decision: str,
     if yolo.note_claude_session(session.state, reviewer_id):
         yolo.save(vault_root, session.state)
     by = AGENT_PREFIX + reviewer_id
+    model = yolo.reviewer_model(session.state, reviewer_id)
     if decision == YOLO_APPROVE:
-        return _approve_core(vault_root, card_id, by)
-    return _reject_core(vault_root, card_id, feedback.strip(), by)
+        return _approve_core(vault_root, card_id, by, **model)
+    return _reject_core(vault_root, card_id, feedback.strip(), by, **model)
 
 
 IMPLIED_DEPENDENCIES_KEY = "implied_dependencies"
