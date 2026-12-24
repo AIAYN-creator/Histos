@@ -1,4 +1,5 @@
 import pytest
+import yaml
 from conftest import run
 
 from histos import canvas, frontmatter, validation
@@ -86,3 +87,45 @@ def test_odd_frontmatter_does_not_block_other_commands(vault, monkeypatch):
     set_meta(vault, proposed_tier="medium")
     assert run(monkeypatch, vault, "status") == 0
     assert run(monkeypatch, vault, "assign", "cap1") == 0
+
+
+# ---- dates written without quotes by something else (cod-validate-fechas) ----
+
+UNQUOTED = """---
+description: Una
+sources: []
+estimate:
+  agent_hours: {median: 0.06, p80: 0.3, basis: exec}
+  review_hours: {median: 0.19, p80: 0.63, basis: all}
+  at: 2026-12-15
+eval_results:
+  passed: true
+  attempt: 1
+  at: 2026-12-16T17:02:45+01:00
+  checks: []
+---
+Cuerpo
+"""
+
+
+def test_unquoted_dates_validate_and_get_their_quotes_back(vault):
+    md = vault / "content" / "cap1.md"
+    md.write_text(UNQUOTED, encoding="utf-8")
+    assert errors(vault) == []
+    meta, body = frontmatter.read(md)
+    assert meta["estimate"]["at"] == "2026-12-15"
+    assert meta["eval_results"]["at"] == "2026-12-16T17:02:45+01:00"  # as written, not converted to UTC
+    frontmatter.write(md, meta, body)
+    text = md.read_text(encoding="utf-8")
+    assert "at: '2026-12-15'" in text and "at: '2026-12-16T17:02:45+01:00'" in text
+    assert frontmatter.read(md) == (meta, body)
+
+
+@pytest.mark.parametrize("base", sorted({yaml.SafeLoader, getattr(yaml, "CSafeLoader", yaml.SafeLoader)},
+                                         key=lambda c: c.__name__))
+def test_only_dates_change_and_only_in_our_loader(base):
+    text = "a: 1\nb: 0.5\nc: true\nd: null\ne: 2026-12-15\nf: '7'\ng: [1, x]\n"
+    ours, theirs = yaml.load(text, Loader=frontmatter._dates_as_text(base)), yaml.load(text, Loader=base)
+    assert ours == {"a": 1, "b": 0.5, "c": True, "d": None, "e": "2026-12-15", "f": "7", "g": [1, "x"]}
+    assert not isinstance(theirs["e"], str)  # PyYAML's own loader is untouched
+    assert {k: v for k, v in ours.items() if k != "e"} == {k: v for k, v in theirs.items() if k != "e"}

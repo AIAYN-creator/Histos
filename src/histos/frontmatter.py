@@ -12,7 +12,20 @@ from .fsutil import write_text_atomic
 
 # The same safe loader, in C when PyYAML was built with libyaml: `status` reads every card's
 # frontmatter, and the pure-Python parser was the biggest cost of a vault with hundreds of cards.
-_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_BASE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_TIMESTAMP_TAG = "tag:yaml.org,2002:timestamp"
+
+
+def _dates_as_text(base: type) -> type:
+    """`base` reading `at: 2026-12-15` as the text in the file, not as a date. Histos always
+    quotes its dates, but whatever else rewrites a card (an editor, a script) may not, and then the
+    schema, which expects text, would refuse the card. Written back, the date is quoted again."""
+    resolvers = {first: [(tag, regexp) for tag, regexp in found if tag != _TIMESTAMP_TAG]
+                 for first, found in base.yaml_implicit_resolvers.items()}
+    return type("FrontmatterLoader", (base,), {"yaml_implicit_resolvers": resolvers})
+
+
+_LOADER = _dates_as_text(_BASE_LOADER)
 
 _FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
 
