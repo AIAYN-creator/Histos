@@ -4,6 +4,14 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- **Cards only you approve** (`human_only.py`): `human_only: ["dec-*"]` in `histos.config.yaml`. Yolo builds them, but no agent reviewer can approve or reject one: the proposal waits for you and the session goes on. Loosening the setting halfway through a session has no effect until the next one.
+
+### Changed
+
+- **With `yolo --run`, a card that depends on a code card waits until that card's branch is merged.** Before, approving one by hand let the next card start without its code. `histos yolo status` names the branch to merge.
+
 ### Fixed
 
 - **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.
