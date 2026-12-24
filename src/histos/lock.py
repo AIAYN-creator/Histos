@@ -66,6 +66,9 @@ def vault_lock(vault_root: Path, command: str, actor: str = "agent") -> Iterator
     """The vault lock, plus the event log session that records what the command did (events.py).
     `actor` is who runs the command: 'agent', or 'human' for the human's commands. If the command
     changed the canvas, the critical path is repainted before the lock is released (critical.py)."""
+    from . import mirror
+
+    mirror.refuse_if_mirror(vault_root)
     with file_lock(lock_path(vault_root), command):
         from . import undo, vault_sync  # imported late: undo uses @locked from this module
 

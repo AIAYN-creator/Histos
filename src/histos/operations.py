@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Optional
 
-from . import __version__, canvas, config, estimates, events, frontmatter, history, pauses, tokens, undo, validation, yolo
+from . import __version__, canvas, config, estimates, events, frontmatter, history, mirror, pauses, tokens, undo, validation, yolo
 from .fsutil import copy_file_atomic, write_text_atomic
 from .lock import locked
 
@@ -423,13 +423,39 @@ def _is_content_tampered(vault_root: Path, card_id: str, meta: dict, body: str) 
     return False
 
 
-@locked("status")  # recomputing Blocked can save the canvas
 def get_status(vault_root: Path) -> StatusResult:
+    """Repaints the board and stores the new estimates -- unless it's a read-only copy, where it
+    shows the ones the vault came with and touches nothing."""
+    return _status(vault_root, copy=True) if mirror.is_mirror(vault_root) else _live_status(vault_root)
+
+
+@locked("status")  # recomputing Blocked can save the canvas
+def _live_status(vault_root: Path) -> StatusResult:
+    return _status(vault_root, copy=False)
+
+
+def _stored_estimates(vault_root: Path, data: dict) -> dict[str, estimates.CardEstimate]:
+    def half(raw) -> estimates.Estimate | estimates.Missing:
+        try:
+            return estimates.Estimate(float(raw["median"]), float(raw["p80"]), 0, str(raw.get("basis") or ""))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return estimates.Missing(needed=estimates.MIN_SAMPLES)
+
+    found = {}
+    for card in canvas.cards(data):
+        md_path = canvas.card_file_path(vault_root, card)
+        stored = frontmatter.read(md_path)[0].get("estimate") if md_path.exists() else None
+        if card["color"] != canvas.APPROVED and isinstance(stored, dict):
+            found[card["id"]] = estimates.CardEstimate(half(stored.get("agent_hours")), half(stored.get("review_hours")))
+    return found
+
+
+def _status(vault_root: Path, *, copy: bool) -> StatusResult:
     data = _load_valid(vault_root)
-    if canvas.recompute_blocked(data):
+    if canvas.recompute_blocked(data) and not copy:
         canvas.save(vault_root, data)
     with history.snapshot():  # the estimates and the critical path read the same history: once
-        open_estimates = refresh_estimates(vault_root, data)
+        open_estimates = _stored_estimates(vault_root, data) if copy else refresh_estimates(vault_root, data)
         try:
             token_summary = tokens.summarize_vault(vault_root, card_ids=[c["id"] for c in canvas.cards(data)])
         except Exception:
@@ -467,8 +493,11 @@ def get_status(vault_root: Path) -> StatusResult:
         from . import critical  # critical reaches back into this module
 
         try:
-            path = critical.refresh(vault_root)  # status repaints too, and shows the chain
-            undo.refresh_canvas_digest(vault_root)
+            if copy:
+                path = critical.current_path(vault_root, data)
+            else:
+                path = critical.refresh(vault_root)  # status repaints too, and shows the chain
+                undo.refresh_canvas_digest(vault_root)
         except Exception:
             path = None  # the critical path never keeps the human from seeing the board
     return StatusResult(groups=groups, critical_path=path, paused=pauses.current() is not None, tokens=token_summary)

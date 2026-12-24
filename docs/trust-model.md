@@ -28,6 +28,8 @@ The rules in [`AGENTS.md`](../src/histos/templates/AGENTS.md) — never write to
 
 **The vault's own repository (v4.1).** With `sync: {git: true}`, `src/histos/vault_sync.py` commits and pushes the vault itself during a `yolo start --run` session, to its `main`. It only runs `status`, `add`, `commit` and `push`, never with `--force`, and never in a repository the vault isn't the root of. Everything in the vault ends up in that remote, `private` cards included: make it a private repository.
 
+**A read-only copy stops mistakes, not attacks.** `.histos/remote.json` makes Histos refuse to write there, but anyone can still edit the files or delete that one. What counts is the original, and `doctor` says what differs.
+
 ## Why this is enough
 
 This is a deliberate decision, not an oversight: the use case is a single user with a trusted agent that reads and follows instructions, and a human who reviews every change. It stops being sufficient if the agent isn't trustworthy (injected instructions, a misaligned model) or if several users with different interests share the same vault. A real, agent-agnostic guarantee would need OS-level separation — e.g. a container where `content/` is mounted read-only for the agent. That's **not planned**: for the way Histos is used, the human-in-the-loop review is enough, and OS sandboxing would make the tool much harder to set up.

@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, oracle, pauses, vault_sync, workers
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, mirror, notify, operations, oracle, pauses, vault_sync, workers
 from .. import yolo, yolo_budget, yolo_edits, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
 from ..hostqueue import REPO_TYPES
@@ -243,6 +243,7 @@ def _announce_sync(vault_root: Path) -> list[str]:
 def cmd_yolo_start(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
+        mirror.refuse_if_mirror(vault_root)
         now = yolo_time.now()
         at = yolo_time.parse(args.at, now, "--at") if args.at else None
         if yolo_schedule.waiting(vault_root):
@@ -464,6 +465,7 @@ def cmd_yolo_park(args: argparse.Namespace) -> int:
 def cmd_yolo_resume(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
+        mirror.refuse_if_mirror(vault_root)
         state = yolo_ops.read_state(vault_root)
         repo = Path(state["repo"])
         _recover_edits(vault_root)

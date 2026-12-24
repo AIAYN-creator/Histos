@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import canvas, config, estimates, events, metrics, tokens
+from . import canvas, config, estimates, events, metrics, mirror, tokens
 from .errors import HistosError
 from .fsutil import write_text_atomic
 
@@ -347,6 +347,8 @@ def write_report(vault_root: Path, *, output: str | None = None, include_archive
                  include_outliers: bool = False) -> ReportResult:
     """`output` "-" writes no file: the text comes back in the result."""
     target = None if output == "-" else _resolve_output(vault_root, output)
+    if target is not None:
+        mirror.refuse_if_mirror(vault_root)
     proj_metrics = metrics.from_vault(vault_root, include_archived=include_archived, include_outliers=include_outliers)
     data = canvas.load(vault_root)
     if include_archived:

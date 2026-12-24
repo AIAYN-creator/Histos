@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, context
+from . import __version__, context, mirror
 from .commands._shared import _permission_path  # noqa: F401  (tests and the docs refer to it here)
 from .commands.board import (
     cmd_add_card,
@@ -368,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args(argv)
+    mirror.COMMAND = list(sys.argv[1:] if argv is None else argv)
     return args.func(args)
 
 

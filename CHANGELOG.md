@@ -22,6 +22,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **A builder is told why its previous attempt was refused.**
 - **Your tests decide, with `oracle.command`**: in `yolo start --run`, a code card is only proposed if they pass, and a worker that changes files outside `oracle.writable` loses the attempt. Without `oracle` in the config, nothing changes.
 - **`sync: {git: true}`** keeps the vault in its own git repository: a `yolo start --run` session commits and pushes it after each step. It never forces nor merges.
+- **Read-only copies of a vault**: with `.histos/remote.json`, a copy on another computer shows the board, and every command that writes gives you the `ssh` line to run instead. `doctor` points out what was changed by hand.
 - **`histos report --stdout`** prints the report and writes no file.
 - **`card_types`** in `workers.json`: which cards a worker takes. A local model gets only `cod-` unless you say otherwise.
 

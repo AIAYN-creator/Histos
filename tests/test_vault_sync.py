@@ -1,4 +1,6 @@
-"""The vault in its own git repository (cod-vault-sync)."""
+"""The vault in its own git repository, and its read-only copies (cod-vault-sync)."""
+import json
+import shlex
 import shutil
 import subprocess
 import time
@@ -7,8 +9,13 @@ import pytest
 from conftest import run
 from test_yolo_run import Fake, env, git, go  # noqa: F401 -- env is a fixture
 
-from histos import canvas, config, doctor, vault_sync, yolo
+from histos import canvas, cli, config, doctor, mirror, operations, vault_sync, yolo
 from histos.commands import yolo as yolo_cmd
+
+
+def files(folder):
+    return {p.relative_to(folder).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in folder.rglob("*") if p.is_file() and ".git/" not in p.relative_to(folder).as_posix()}
 
 
 @pytest.fixture
@@ -24,6 +31,21 @@ def synced(env, tmp_path):  # noqa: F811
         git(vault, "config", k, v)
     git(vault, "remote", "add", "origin", str(remote))
     return vault, repo, usage, remote
+
+
+@pytest.fixture
+def copy(initialized_vault, monkeypatch):
+    """A copy with a card waiting for review."""
+    monkeypatch.setattr(mirror, "COMMAND", None)
+    vault = initialized_vault
+    run(monkeypatch, vault, "add-card", "cod-a", "--title", "A")
+    run(monkeypatch, vault, "assign", "cod-a")
+    draft = vault / "draft.md"
+    draft.write_text("# A\n\nThe proposal, with enough words to pass the evals.\n", encoding="utf-8")
+    assert run(monkeypatch, vault, "propose", "cod-a", "--file", str(draft)) == 0
+    vault_sync.write_manifest(vault)
+    (vault / mirror.PATH).write_text(json.dumps({"ssh": "casa", "path": "/home/histos/vault"}), encoding="utf-8")
+    return vault
 
 
 def test_a_session_commits_and_pushes_each_step(synced, monkeypatch, capsys):
@@ -125,6 +147,82 @@ def test_a_deleted_board_is_committed_and_other_files_are_not(synced):
     assert "old.canvas" not in tracked and "notes.txt" not in tracked
 
 
+# ---- the copy ----
+
+WRITES = [
+    ["init"], ["init", "--add-config"], ["add-card", "cod-b", "--title", "B"], ["link", "cod-a", "--depends-on", "cod-b"],
+    ["unassign", "cod-a"], ["assign", "cod-a"], ["describe", "cod-a", "--text", "d"],
+    ["propose", "cod-a", "--file", "draft.md"], ["classify", "cod-a"], ["model", "cod-a", "--proposed", "Opus 5.5"],
+    ["implement", "cod-a"], ["approve", "cod-a"], ["reject", "cod-a", "--feedback", "no"], ["retry", "cod-a"],
+    ["accept-edit", "cod-a"], ["arrange"], ["pause"], ["undo"], ["report"],
+    ["guide", "propose", "PROJECT.md", "--file", "draft.md"], ["guide", "approve", "PROJECT.md"], ["guide", "reject", "PROJECT.md"],
+    ["plan", "propose", "--file", "draft.md"], ["plan", "approve"], ["plan", "reject"],
+    ["yolo", "start", "--run", "--repo", "."], ["yolo", "resume"], ["yolo", "stop"],
+]
+READS = [["status"], ["diff", "cod-a"], ["context", "cod-a"], ["report", "--stdout"], ["validate"], ["doctor"],
+         ["estimate"], ["estimate", "--coverage"], ["yolo", "status"], ["guide", "diff", "PROJECT.md"], ["plan", "diff"]]
+
+
+@pytest.mark.parametrize("command", WRITES, ids=" ".join)
+def test_a_copy_refuses_to_write(copy, monkeypatch, capsys, command):
+    before = files(copy)
+    monkeypatch.chdir(copy)
+    assert cli.main(command) == 1
+    err = capsys.readouterr().err
+    assert "read-only copy" in err and mirror.ssh_command(mirror.Remote("casa", "/home/histos/vault"), command) in err
+    assert files(copy) == before
+
+
+@pytest.mark.parametrize("command", READS, ids=" ".join)
+def test_reading_a_copy_touches_nothing(copy, monkeypatch, capsys, command):
+    before = files(copy)
+    monkeypatch.chdir(copy)
+    cli.main(command)
+    assert "read-only copy --" not in capsys.readouterr().err
+    assert files(copy) == before
+
+
+def test_a_copy_shows_the_board_and_the_report(copy, monkeypatch, capsys):
+    monkeypatch.chdir(copy)
+    assert cli.main(["status"]) == 0 and cli.main(["report", "--stdout"]) == 0
+    out = capsys.readouterr().out
+    assert "Read-only copy of casa:/home/histos/vault" in out and "cod-a" in out and "\n# " in out
+
+
+def test_a_broken_remote_file_still_makes_it_a_copy(copy, capsys):
+    (copy / mirror.PATH).write_text("{", encoding="utf-8")
+    with pytest.raises(mirror.ReadOnlyCopy, match="doesn't say where"):
+        operations.approve(copy, "cod-a")
+
+
+@pytest.mark.parametrize("title", ["it's", 'say "hi"', "50% & more; rm -rf ~", "$HOME `id` \\ x"])
+def test_the_ssh_command_survives_any_title(title):
+    remote = mirror.Remote("casa", "/home/my vault")
+    typed = ["add-card", "cod-x", "--title", title]
+    meant = ["cd", "/home/my vault", "&&", "histos", *typed]
+    line = mirror.ssh_command(remote, typed, windows=False)
+    assert shlex.split(shlex.split(line)[2]) == meant
+    there = mirror.ssh_command(remote, typed, windows=True)[len('ssh casa "'):-1]
+    assert '"' not in there  # what would end the argument in cmd
+    assert shlex.split(there.replace("'$(printf '\\042')'", "'\\\"'")) == meant
+
+
+def test_a_command_that_asks_something_gets_a_terminal():
+    assert mirror.ssh_command(mirror.Remote("casa", "/v"), ["yolo", "resume"], windows=False).startswith("ssh -t casa ")
+
+
+def test_doctor_sees_what_was_changed_by_hand(copy):
+    def finding():
+        return next(f for f in doctor.diagnose(copy).findings if f.check == "mirror")
+    (copy / "draft.md").unlink()
+    assert finding().status == "ok"
+    (copy / "content" / "cod-a.md").write_text("mine\n", encoding="utf-8")
+    (copy / "content" / "new.md").write_text("mine\n", encoding="utf-8")
+    assert finding().status == "warn" and "content/cod-a.md, content/new.md" in finding().message
+    (copy / vault_sync.MANIFEST).unlink()
+    assert finding().status == "ok"
+
+
 def test_a_command_between_sessions_keeps_the_list_up_to_date(synced, monkeypatch):
     vault, *_ = synced
     vault_sync.write_manifest(vault)
@@ -144,3 +242,14 @@ def test_only_changed_files_are_read_again(synced, monkeypatch):
     (vault / "PROJECT.md").write_text("changed\n", encoding="utf-8")
     vault_sync.write_manifest(vault)
     assert len(seen) == 1
+
+
+def test_the_desktop_app_knows_it_is_a_copy(copy):
+    app = pytest.importorskip("histos.gui.app")
+    before = files(copy)
+    res = app.Api().get_status(str(copy))
+    assert res["ok"] and res["copy_of"] == "casa:/home/histos/vault"
+    refused = app.Api().approve(str(copy), "cod-a")
+    assert not refused["ok"] and "casa:/home/histos/vault" in refused["error"]
+    assert not app.Api().pause(str(copy))["ok"]
+    assert files(copy) == before

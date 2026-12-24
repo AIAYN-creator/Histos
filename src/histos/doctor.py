@@ -294,8 +294,20 @@ def _check_workers(vault_root: Path) -> Finding:
 
 
 def _check_sync(vault_root: Path) -> list[Finding]:
-    """Only for a vault that is kept in its own git repository."""
-    from . import vault_sync
+    """Only for a vault that is a copy, or that is kept in its own git repository."""
+    from . import mirror, vault_sync
+    if mirror.is_mirror(vault_root):
+        if mirror.load(vault_root) is None:
+            return [Finding("mirror", "warn", f"{mirror.PATH.as_posix()} doesn't say where the real vault is",
+                            'write {"ssh": "<host>", "path": "<folder>"} in it')]
+        changed = vault_sync.changed_by_hand(vault_root)
+        if changed is None:
+            return [Finding("mirror", "ok", "read-only copy (the server hasn't sent its list of files yet)")]
+        if changed:
+            return [Finding("mirror", "warn", f"{len(changed)} file(s) in this copy aren't as the server left them: "
+                            + ", ".join(changed[:5]),
+                            "if it's still copying, wait and look again; if you edited them here, do it on the server")]
+        return [Finding("mirror", "ok", "read-only copy, the same as the server's")]
     try:
         if not vault_sync.enabled(vault_root):
             return []
