@@ -795,6 +795,8 @@ def yolo_review(vault_root: Path, card_id: str, reviewer_id: str, decision: str,
     if decision == YOLO_REJECT and not (feedback or "").strip():
         raise canvas.HistosError("a yolo rejection needs --feedback: the builder works from it")
 
+    if yolo.note_claude_session(session.state, reviewer_id):
+        yolo.save(vault_root, session.state)
     by = AGENT_PREFIX + reviewer_id
     if decision == YOLO_APPROVE:
         return _approve_core(vault_root, card_id, by)

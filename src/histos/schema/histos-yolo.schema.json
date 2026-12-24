@@ -205,6 +205,11 @@
       "type": "boolean",
       "description": "Histos itself runs the loop with the registered workers (yolo start --run)."
     },
+    "claude_sessions": {
+      "type": "array",
+      "description": "Without --run: the Claude Code sessions its identities worked from. The budget counts them whatever folder they were opened in.",
+      "items": { "type": "string" }
+    },
     "repo_card": {
       "type": [
         "string",

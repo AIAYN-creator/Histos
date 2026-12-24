@@ -15,6 +15,10 @@ def _isolated_histos_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HISTOS_CLAUDE_DIR", str(tmp_path_factory.mktemp("no-claude-transcripts")))
 
 
+    # Set when the tests run inside Claude Code: yolo would note it as one of the session's own.
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+
+
 @pytest.fixture
 def initialized_vault(tmp_path):
     """A freshly init'd vault, for tests that don't care about init_vault itself."""
