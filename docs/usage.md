@@ -308,6 +308,8 @@ histos yolo start --run --repo ../app --budget-tokens 2000000 --model reasoning=
 
 In a real terminal: it asks you to type the vault's name, so no agent can start one by accident. `--branch` picks the branch (default `yolo`, never `main` or `master`), `--budget-usd` a cost limit, `--reserve-pct` when to stop taking new cards (default: with 10 % left). Without `--run`, declare `--orchestrator`, `--builder` and `--reviewer` instead.
 
+`--reviewer-model "Opus 5.5"` fixes the model that reviews. With `--run`, only workers that can be asked for that model review: those with `{model}` in their command ([canvas-schema.md](canvas-schema.md)) or with a single model. Without `--run`, `yolo next` tells the orchestrator which one to use, and it's up to the orchestrator to do it. Each decision records the model and whether Histos requested it or it was only declared.
+
 ### 4. Follow it, stop it, pick it up
 
 - `histos yolo status`, from any terminal: cards, budget, branch, what's running right now. Once the session has stopped, its summary: why it stopped, time running, tokens, cards approved and parked, rejections and what's left. It keeps showing the last session until you start another.
