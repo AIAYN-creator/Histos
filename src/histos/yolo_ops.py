@@ -100,7 +100,10 @@ def park(vault_root: Path, state: dict, card_id: str, reason: str, data: dict | 
     if state.get("repo_card") == card_id:
         state["repo_card"] = None
         if state.get("repo"):
-            gitops.return_to_session(Path(state["repo"]), state["branch"])
+            repo = Path(state["repo"])
+            if state.get("run"):
+                gitops.keep_unfinished(repo, state["branch"], card_id)
+            gitops.return_to_session(repo, state["branch"])
     events.emit("yolo_parked", card=card_id, reason=reason)
 
 

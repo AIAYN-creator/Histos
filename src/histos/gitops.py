@@ -133,6 +133,15 @@ def unmerged_cards(repo: Path, session_branch: str) -> set[str]:
     return {line.strip()[len(prefix):] for line in out.splitlines() if line.strip()}
 
 
+def keep_unfinished(repo: Path, session_branch: str, card_id: str) -> None:
+    """What a card leaves uncommitted when it's set aside goes on its own branch: it isn't lost, and
+    it doesn't end up in the next card's commit."""
+    branch = card_branch(session_branch, card_id)
+    if current_branch(repo) == branch and not is_clean(repo):
+        _git(repo, "add", "--all")
+        _git(repo, "commit", "-m", _message(f"{card_id}: trabajo sin terminar", [f"Coordinated-by: Histos ({card_id})"]))
+
+
 def return_to_session(repo: Path, session_branch: str) -> None:
     """Back on the yolo branch (a parked card gives up the working tree; its branch stays)."""
     if session_branch in PROTECTED:
