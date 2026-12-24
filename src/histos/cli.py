@@ -299,6 +299,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--budget-usd", type=float, default=None, help="stop after this cost (needs token_pricing)")
     g.add_argument("--reserve-pct", type=float, default=None, help="stop taking new cards at this %% left (default 10)")
     g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="the model that reviews every card")
+    g.add_argument("--at", default=None, metavar="HH:MM",
+                   help='start later: this terminal waits until then (or "YYYY-MM-DD HH:MM")')
     g.add_argument("--until", default=None, metavar="HH:MM",
                    help='no new cards after this time, the first one after the start (or "YYYY-MM-DD HH:MM")')
     g.add_argument("--run", action="store_true", help="Histos runs the loop itself with the workers in ~/.histos/workers.json")
@@ -310,6 +312,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--finish", action="store_true", help="close it for good (kept as .histos/yolo-<id>.json)")
 
     yolo_sub.add_parser("status", help="the yolo session: cards, budget, branch, what's running (read only)")
+
+    yolo_sub.add_parser("wait-start", help="(agent, without --run) block until the scheduled session starts; fails if it's cancelled")
 
     g = yolo_sub.add_parser("next", help="(agent, without --run) the one next action: build, review, wait or stop")
     g.add_argument("--as", dest="as_identity", required=True, metavar="ID", help="your identity in the session")
