@@ -15,6 +15,8 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **`histos done <id> [--note] [--hours]`**: closes a task you did yourself, such as a lab experiment, without a document to propose. Only for cards assigned with `--by human`, and it asks you to type the card's name. `status`, `estimate --coverage` and `report` list these tasks apart from the agents'.
 - **`histos prices update`** downloads the public price list of the Claude, Gemini and OpenAI models, shows what changes and asks you to confirm; `histos prices` shows the ones in force. Each message is priced with the price of its day. It is the only command that uses the network.
 - **Prices of the Claude 5 models**, built in: their cost no longer comes out empty, and a yolo budget only in dollars works with them.
+- **Workers of type `openai-http`**: `yolo start --run` can use a model served on this machine (llama-server and the like). Only on `127.0.0.1`, one request at a time. If its server is down the session stops with `worker_down` and the card loses no attempt.
+- **`card_types`** in `workers.json`: which cards a worker takes. A local model gets only `cod-` unless you say otherwise.
 
 ### Changed
 
@@ -26,6 +28,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- **After a `yolo --run` session, `histos validate` failed**: it refused the reviewer's name in the cards it had approved (`agent:gemini:review:1`).
 - **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.
 - **Without `--run`, a session that reached the budget reserve never stopped:** with nothing under way, `yolo next` answered `wait` for ever. It now stops with `budget`.
 - **Transcripts with a path over 260 characters were skipped on Windows**, without a word.

@@ -27,6 +27,7 @@ from .yolo import ROLES
 class Outcome(enum.Enum):
     SUCCESS = "success"   # the worker finished and returned output
     FAILED = "failed"     # it finished badly: non-zero exit, crash, touched git, no adapter
+    UNAVAILABLE = "unavailable"  # its server is down or loading: nobody worked, no attempt spent
     TIMEOUT = "timeout"   # it ran past timeout_sec and was stopped
 
 
@@ -43,7 +44,7 @@ class Adapter(Protocol):
     def run(self, worker: Worker, prompt: str, cwd: Path) -> Run: ...
 
 
-# Filled in by the adapters as they arrive (cod-cli-adapter: "cli-headless").
+# Filled in by the adapters as they arrive (cli_adapter: "cli-headless", http_adapter: "openai-http").
 ADAPTERS: dict[str, Adapter] = {}
 
 
@@ -79,6 +80,8 @@ def execute_card(vault_root: Path, card_id: str, role: str, worker: Worker, prom
         finished["detail"] = run.detail
     if "tokens_per_sec" in run.stats:
         finished["tokens_per_sec"] = run.stats["tokens_per_sec"]
+    if "tokens" in run.stats:
+        finished["tokens"] = run.stats["tokens"]
     _record(vault_root, "worker_finished", card_id, **finished)
     return Run(run.outcome, run.output, seconds, run.detail, run.stats)
 

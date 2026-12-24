@@ -18,6 +18,7 @@ REASONS = {
     yolo.DEADLINE: "time limit reached",
     "human": "stopped by hand",
     "branch_guard": "stopped by the branch guard: the repository wasn't on the yolo branch",
+    "worker_down": "a worker's server didn't answer: start it and run 'histos yolo resume'",
 }
 
 

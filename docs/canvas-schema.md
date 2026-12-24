@@ -324,11 +324,11 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `dependency_removed` | `link --remove` | `depends_on` |
 | `yolo_committed` | yolo runner, after `gitops.integrate` | `commit`, `branch`, `push_pending` |
 | `worker_started` | yolo runner, `execute_card` | `worker`, `role`, `identity`, `host`, `slot`, `prompt` (size only, never the text) |
-| `worker_finished` | yolo runner, `execute_card` | the same, plus `outcome` (`success`, `failed`, `timeout`), `seconds`, `output` (size), `detail`, `tokens_per_sec` when the worker reports it |
+| `worker_finished` | yolo runner, `execute_card` | the same, plus `outcome` (`success`, `failed`, `timeout`, or `unavailable`: its server didn't answer, which spends no attempt), `seconds`, `output` (size), `detail`, `tokens_per_sec` and `tokens` (`input`, `output`) when the worker reports them |
 | `output_rejected` | yolo runner, when a worker's output breaks the contract | `role`, `identity`, `reason` (`no_output_section`, `several_output_sections`, `empty`, `too_large`, `bad_verdict`, `missing_feedback`); never the output itself |
 | `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models`, `reviewer_model` and `until` if set |
 | `yolo_resumed` | `yolo resume` (human) | `session` |
-| `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
+| `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
 | `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, or the builder's) |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
@@ -363,12 +363,22 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
 ```
 
 - **`name`:** matches an entry of the vault's `executors.allowed`. Two keys are needed: this file says *how*, and the vault says *whether*. A worker the vault doesn't allow never runs there.
-- **`type`:** `cli-headless` in 4.0; `openai-http` arrives in 4.1.
+- **`type`:** `cli-headless`, or `openai-http` (v4.1) for a model served on this machine; see below.
+- **`card_types`** (optional, v4.1): the card prefixes the worker builds and reviews, like `["cod", "doc"]`. Without it, a `cli-headless` worker takes any card and an `openai-http` one only `cod-`. A card no worker takes is set aside with `no_worker`.
 - **`command`:** an argument list, never a shell line. A `cli-headless` worker gets the card's context through stdin, never in its arguments, with `HISTOS_YOLO=1` in its environment. Past `timeout_sec`, it is killed along with its children. On Windows, when the executable is a `.cmd` or `.bat` shim (what npm installs), arguments carrying `cmd` metacharacters (`& | < > ^ % "`) are refused.
 - **`models`:** the `approved_model`s the worker serves. They are compared through `model_aliases`, so "Claude Opus 5.5" matches "Opus 5.5".
 - **`{model}` in `command`, with `model_ids`** (optional, v4.0.3): Histos replaces it with the id of the model it wants, so a worker with several models is told which one to use: `"command": ["claude", "-p", "--model", "{model}"]` and `"model_ids": {"Opus 5.5": "claude-opus-5-5", "Sonnet 5.5": "claude-sonnet-5-5"}`. Every entry of `models` needs its id. Without `{model}`, Histos runs the command as it is and `models` is only your word for it; `doctor` points out a worker that declares several.
 - **`max_concurrency`, `timeout_sec`, `host`:** the yolo queue groups by `host`.
 - **`token_source`:** how the token budget measures the worker. Either `{"kind": "claude-code"}`, `{"kind": "generic-jsonl", "paths": [...]}` or `{"kind": "unmetered", "reason": "..."}`. Use `unmetered` only for open models on your own hardware, which spend no quota: that worker's work doesn't count against the budget and shows as unmeasured. A worker with no way to be measured can't run.
+- **`openai-http`** (v4.1): a model behind an OpenAI-style server such as llama-server, with no tools: it answers in text. It has a `url` instead of a `command`, and takes one request at a time:
+
+  ```json
+  {"name": "local", "type": "openai-http", "url": "http://127.0.0.1:8080", "models": ["Qwen Coder 7B"],
+   "card_types": ["cod"], "timeout_sec": 1800, "max_context_tokens": 8000,
+   "token_source": {"kind": "unmetered", "reason": "open model on my own machine"}}
+  ```
+
+  The `url` must be on this machine (`127.0.0.1` or `localhost`), and Histos follows no redirect and uses no proxy: the prompt carries your code. `timeout_sec` defaults to 1800, and `model_ids` is optional. A server that is down, loading or busy (503) spends no attempt: Histos tries again after 5, 15, 30, 60 and 120 seconds, and then stops the session with `worker_down`. Any other error, an answer that isn't as expected or one cut off by its length spends the attempt. Closing a request that ran out of time doesn't guarantee that the server stops computing it.
 - **Output contract:** Histos never interprets a worker's free text. An output only counts if it has exactly one line reading `## Output`; anything before it is ignored. After it, a builder writes the proposal draft, which goes to `propose` and its evals. A reviewer writes `verdict: approve`, or `verdict: reject` followed by a `feedback:` line and the text. Anything else is refused and uses up an attempt. A builder has 3 attempts, counted from `events.jsonl`: failed or timed-out runs, refused outputs and proposals refused by the evals. The human's `reject` or `retry` gives 3 new ones. A reviewer's attempts start again with each proposal.
 - **Concurrency:** each worker runs at most `max_concurrency` cards at a time, and that is the only per-machine limit: two workers on the same host run side by side. Only one card that changes the repository (`cod-`, `pru-`, `rel-`) runs at a time, because there is a single working tree. `dec-` and `doc-` cards and reviews don't take that slot.
 - **Review:** a card is reviewed by a worker serving *another* model when the vault allows one, and otherwise by the builder's own worker in a separate session. `yolo start --reviewer-model` fixes the model instead: then only workers that use `{model}` or declare a single model can review.

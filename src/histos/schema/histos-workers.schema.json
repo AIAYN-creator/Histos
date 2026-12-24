@@ -16,8 +16,16 @@
   "$defs": {
     "worker": {
       "type": "object",
-      "required": ["name", "type", "command", "models", "max_concurrency", "timeout_sec", "token_source"],
+      "required": ["name", "type", "models", "token_source"],
       "additionalProperties": false,
+      "if": { "required": ["type"], "properties": { "type": { "const": "openai-http" } } },
+      "then": {
+        "required": ["url"],
+        "properties": { "max_concurrency": { "const": 1 } }
+      },
+      "else": {
+        "required": ["command", "max_concurrency", "timeout_sec"]
+      },
       "properties": {
         "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
         "type": { "enum": ["cli-headless", "openai-http"] },
@@ -41,6 +49,15 @@
         "max_concurrency": { "type": "integer", "minimum": 1 },
         "timeout_sec": { "type": "integer", "minimum": 1 },
         "host": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "minLength": 1, "description": "openai-http: the server's address on this machine, like http://127.0.0.1:8080." },
+        "max_context_tokens": { "type": "integer", "minimum": 1, "description": "openai-http: the most tokens its prompt may take." },
+        "card_types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
+          "description": "The card prefixes this worker builds and reviews (cod, doc...). Without it: any for cli-headless, only cod for openai-http."
+        },
         "token_source": {
           "oneOf": [
             {

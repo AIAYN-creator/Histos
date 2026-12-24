@@ -133,7 +133,7 @@ def attempts_used(log: Iterable[dict], card_id: str, role: str = "builder", sinc
         name, data = e.get("event"), e.get("data") or {}
         if name in resets:
             used = 0
-        elif name == "worker_finished" and data.get("role") == role and data.get("outcome") != "success":
+        elif name == "worker_finished" and data.get("role") == role and data.get("outcome") not in ("success", "unavailable"):
             used += 1
         elif name == "output_rejected" and data.get("role") == role:
             used += 1
