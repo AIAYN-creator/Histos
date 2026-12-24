@@ -302,8 +302,8 @@ def cmd_describe(args: argparse.Namespace) -> int:
     it doesn't need to go through propose/approve (it's metadata, like assigned_to in 'assign').
     """
     done_when = getattr(args, "done_when", None)
-    if args.text is None and args.sources is None and done_when is None:
-        print("error: pass --text, --sources and/or --done-when", file=sys.stderr)
+    if args.text is None and args.sources is None and done_when is None and not args.clear_note:
+        print("error: pass --text, --sources, --done-when and/or --clear-note", file=sys.stderr)
         return 1
 
     vault_root = _vault_root()
@@ -337,8 +337,11 @@ def cmd_describe(args: argparse.Namespace) -> int:
             print(f"error: can't find these source files: {', '.join(missing)}", file=sys.stderr)
             return 1
 
-    undo.stage(vault_root, [canvas.vault_canvas_path(vault_root), md_path])
     meta, body = frontmatter.read(md_path)
+    if args.clear_note and not frontmatter.clear_parked_note(meta):
+        print(f"error: '{args.id}' has no note from yolo -- a rejection's feedback isn't removed", file=sys.stderr)
+        return 1
+    undo.stage(vault_root, [canvas.vault_canvas_path(vault_root), md_path])
     if args.text is not None:
         meta["description"] = args.text
     if args.sources is not None:
@@ -351,7 +354,8 @@ def cmd_describe(args: argparse.Namespace) -> int:
     canvas.save(vault_root, data)
     events.emit("described", card=args.id,
                 fields=[f for f, given in (("description", args.text), ("sources", args.sources),
-                                                     ("done_when", done_when)) if given is not None])
+                                                     ("done_when", done_when),
+                                                     ("status_note", args.clear_note or None)) if given is not None])
     _sync_permissions_deny(vault_root, _all_registered_sources(vault_root, data))
 
     print(f"'{args.id}': updated")

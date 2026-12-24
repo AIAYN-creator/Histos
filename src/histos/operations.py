@@ -509,13 +509,17 @@ def approved_by_of(meta: dict) -> str:
 
 def record_proposer(vault_root: Path, card: dict) -> None:
     """Called by propose: the card's worker becomes its proposed_by, with its yolo role when a
-    yolo session is running and the worker is one of its builders."""
+    yolo session is running and the worker is one of its builders. A note saying yolo set the card
+    aside goes: someone has worked it since."""
     md_path = canvas.card_file_path(vault_root, card)
     if not md_path.exists():
         return
     meta, body = frontmatter.read(md_path)
+    cleared = frontmatter.clear_parked_note(meta)
     worker = meta.get(WORKER_KEY)
     if not worker:
+        if cleared:
+            frontmatter.write(md_path, meta, body)
         return
     meta[PROPOSED_BY_KEY] = worker
     session = yolo.active_session(vault_root)
@@ -555,6 +559,7 @@ def _approve_core(vault_root: Path, card_id: str, approved_by: str) -> ApproveRe
     body = proposal_path.read_text(encoding="utf-8")
     meta[frontmatter.CONTENT_HASH_KEY] = frontmatter.body_hash(body)
     meta[APPROVED_BY_KEY] = approved_by
+    frontmatter.clear_parked_note(meta)
     actual = _actual_hours(vault_root, card_id)
     if actual is not None:
         meta[ACTUAL_KEY] = actual

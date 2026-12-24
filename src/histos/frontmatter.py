@@ -44,6 +44,22 @@ DEFAULT_META = {
 CONTENT_HASH_KEY = "content_hash"
 
 
+# How the status_note yolo leaves on a card it sets aside starts. Not a reviewer's feedback.
+PARKED_NOTE = "yolo: parked"
+
+
+def is_parked_note(meta: dict) -> bool:
+    return str(meta.get("status_note") or "").startswith(PARKED_NOTE)
+
+
+def clear_parked_note(meta: dict) -> bool:
+    """Removes the note yolo left on a card it set aside, and no other. True if there was one."""
+    if not is_parked_note(meta):
+        return False
+    meta["status_note"] = None
+    return True
+
+
 def body_hash(body: str) -> str:
     return hashlib.sha256(body.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 

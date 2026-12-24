@@ -162,6 +162,16 @@ def _check_done_when(cards_meta: list[tuple[dict, dict]]) -> Finding:
     return Finding("done_when_missing", "ok", "all open cards define done_when")
 
 
+def _check_parked_notes(cards_meta: list[tuple[dict, dict]]) -> Finding:
+    """Approving removes the note yolo leaves on a card it sets aside; before 4.0.3 it stayed."""
+    stale = [card["id"] for card, meta in cards_meta
+             if card.get("color") == canvas.APPROVED and frontmatter.is_parked_note(meta)]
+    if stale:
+        return Finding("parked_notes", "warn", f"{len(stale)} approved card(s) still say yolo set them aside: {', '.join(stale)}",
+                       f"histos describe {stale[0]} --clear-note" + (" (one by one)" if len(stale) > 1 else ""))
+    return Finding("parked_notes", "ok", "no approved card says yolo set it aside")
+
+
 def _check_agent_approvals(vault_root: Path, cards_meta: list[tuple[dict, dict]]) -> Finding:
     """An approved_by: agent:<id> must match an approved event by that agent in the log."""
     claimed = {card["id"]: meta["approved_by"] for card, meta in cards_meta
@@ -312,6 +322,7 @@ def diagnose(vault_root: Path) -> DoctorResult:
     findings.append(_check_content_untouched(vault_root, data))
     findings.append(_check_in_progress_model(cards_meta))
     findings.append(_check_done_when(cards_meta))
+    findings.append(_check_parked_notes(cards_meta))
     findings.append(_check_agent_approvals(vault_root, cards_meta))
     findings.append(_check_project_brief(vault_root, data))
     findings.append(_check_histos_home(vault_root))

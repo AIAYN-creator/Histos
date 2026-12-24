@@ -95,7 +95,7 @@ def park(vault_root: Path, state: dict, card_id: str, reason: str, data: dict | 
     the working tree, the tree goes back to the session branch; its card branch stays."""
     data = data if data is not None else canvas.load(vault_root)
     if canvas.find_card(data, card_id)["color"] in (canvas.IN_PROGRESS, canvas.BACKLOG):
-        _set_backlog(vault_root, data, card_id, f"yolo: parked ({reason}) -- for the human")
+        _set_backlog(vault_root, data, card_id, f"{frontmatter.PARKED_NOTE} ({reason}) -- for the human")
     state.setdefault("parked", []).append({"card": card_id, "reason": reason, "at": yolo.now()})
     if state.get("repo_card") == card_id:
         state["repo_card"] = None
