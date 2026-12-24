@@ -37,6 +37,11 @@
       "type": "array",
       "items": { "type": "string", "pattern": "^[A-Za-z0-9_*?\\[\\]!-]+$" }
     },
+    "human_only": {
+      "description": "Card id patterns (shell style, e.g. dec-*) that only the human approves or rejects: a yolo session builds them, but no agent reviewer decides on them.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9_*?\\[\\]!-]+$" }
+    },
     "token_pricing": {
       "description": "Optional per-model USD pricing per 1M tokens, overriding built-in defaults.",
       "type": "object",

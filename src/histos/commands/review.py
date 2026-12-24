@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, context, evals, events, frontmatter, guides, notify, operations, undo
+from .. import canvas, config, context, evals, events, frontmatter, guides, human_only, notify, operations, undo
 from ..fsutil import write_text_atomic
 from ._shared import _vault_root, _with_vault_lock
 
@@ -160,6 +160,8 @@ def cmd_diff(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
+    if human_only.matches(args.id, human_only.current(vault_root)):
+        print(f"{args.id} (human only): no agent can approve or reject it\n")
     if not args.no_evals:
         header = _stored_evals_summary(vault_root, args.id)
         if header:

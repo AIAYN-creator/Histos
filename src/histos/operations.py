@@ -777,6 +777,9 @@ def yolo_review(vault_root: Path, card_id: str, reviewer_id: str, decision: str,
     card = canvas.find_card(data, card_id)
     if card is None:
         raise canvas.HistosError(f"card '{card_id}' doesn't exist")
+    from . import human_only
+    if human_only.matches(card_id, human_only.patterns(vault_root, session.state)):
+        raise canvas.HistosError(f"'{card_id}' is human_only: no agent approves or rejects it -- it waits for the human")
     if card["color"] != canvas.PENDING_REVIEW:
         raise canvas.HistosError(
             f"'{card_id}' doesn't have a pending proposal (current state: {STATE_NAMES[card['color']]})"

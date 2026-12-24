@@ -159,9 +159,12 @@ evals:
 notifications:               # optional (default: enabled: true)
   enabled: false             # set false to mute desktop notifications for this vault
 private: ["eva-*"]           # optional: cards whose content agents don't see
+human_only: ["dec-*"]        # optional: cards no yolo reviewer can approve or reject
 ```
 
 **`private`** (optional, v4.0.2): card id patterns (`*`, `?`, `[...]`) for cards an agent shouldn't read, such as the criteria its work will be judged by. `histos status` and `histos context` (the subagent brief included, and as a dependency of another card) show only their id and state, and `histos yolo` never hands them out. You still see them in full in Obsidian, the desktop app and `histos diff`. It keeps the text out of an agent's context; it doesn't lock the files, which an agent could still open. If the setting itself can't be read, every card is treated as private until you fix it.
+
+**`human_only`** (optional, v4.0.3): card id patterns, same format as `private`, for cards only you decide on. In a yolo session agents build them like any other, but `histos yolo review` refuses to approve or reject them, whoever the reviewer is; the proposal waits for you and the session goes on with the rest. `yolo start` copies the patterns into the session, so removing one halfway through has no effect until the next session, while adding one applies at once. If the setting can't be read, every card is `human_only` until you fix it.
 
 **`notifications`** (optional): `{ enabled: boolean }` (default: `true`). When set to `false`, desktop notifications are muted for all card transitions in this vault. Notifications can also be controlled globally via `histos notify [--on | --off | --status]` or the `HISTOS_NO_NOTIFY=1` environment variable.
 
@@ -322,7 +325,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models` |
 | `yolo_resumed` | `yolo resume` (human) | `session` |
 | `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `branch_guard`, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
-| `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `no_worker`, `no_model`, or the builder's) |
+| `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, or the builder's) |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |

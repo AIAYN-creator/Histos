@@ -330,6 +330,13 @@ A card yolo couldn't finish — three spent attempts, three rejections, or a cha
 
 A proposal that got no valid review in three tries (the reviewer's run failed, or its answer had no readable verdict) stays in **Proposal pending review** for you to review yourself; its work is on its card branch, which yolo didn't merge. Why an output was refused: `.histos/yolo/rejected/`.
 
+### Cards only you approve
+
+List them in `histos.config.yaml`: `human_only: ["dec-*", "pru-t3-2-*"]`. Yolo builds them, then leaves the proposal in **Proposal pending review** for you and goes on with the rest. You can approve one while the session runs:
+
+- **Without `--run`**, the cards that depend on it continue at once.
+- **With `--run`**, a code card's work is on its own branch, and approving it doesn't merge it. The cards that depend on it wait until you do, so they aren't built without that code. `histos yolo status` names the branch. Stop the session first (`histos yolo stop`), since it uses that working tree; then, on the yolo branch, `git merge --no-ff yolo-cards/<card>` and `histos yolo resume`. If the session had already closed, merge it before starting the next one on the same branch.
+
 ## Upgrading a vault from v2
 
 ```bash

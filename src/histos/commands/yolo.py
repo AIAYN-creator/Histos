@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, lock, operations, pauses, workers, yolo, yolo_budget, yolo_ops, yolo_summary
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, operations, pauses, workers, yolo, yolo_budget, yolo_next, yolo_ops, yolo_summary
 from ..errors import HistosError
 from ._shared import _vault_root
 
@@ -109,7 +109,7 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
         "stop_reason": None, "started_at": yolo.now(), "started_by": "human", "resumed_at": [],
         "repo": str(repo), "branch": args.branch, "base_commit": base, "run": bool(args.run),
         "roles": roles, "models": models, "budget": budget, "cards": {}, "parked": [], "repo_card": None,
-        "push_pending": False,
+        "push_pending": False, human_only.KEY: list(human_only.patterns(vault_root)),
     }
     try:
         gitops.ensure_session_branch(repo, args.branch, base)
@@ -230,6 +230,12 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
         print(f"  - {card_id}: {state_name}" + (f", commit {entry['commit'][:8]}" if entry.get("commit") else ""))
     for p in (s.get("parked") or []) if s["status"] == yolo.STATUS_RUNNING else []:
         print(f"  parked: {p['card']} ({p['reason']})")
+    if s["status"] == yolo.STATUS_RUNNING:
+        try:
+            for card_id, branch in yolo_next.waiting_merge(data, s).items():
+                print(f"  held: {card_id} waits for you to merge {branch} into {s['branch']}")
+        except (HistosError, OSError) as e:
+            print(f"  can't check the card branches ({e})")
     running = _running_workers(vault_root, s["started_at"])
     if running:
         print("  running now: " + "; ".join(running))

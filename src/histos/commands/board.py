@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, operations, pauses, plans, private, tokens, undo, validation, yolo
+from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, operations, pauses, plans, private, tokens, undo, validation, yolo
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -371,6 +371,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 1
 
     hidden = private.patterns(vault_root)
+    humans = human_only.current(vault_root)
     for group in result.groups:
         by_agents = sum(1 for c in group.cards if (c.approved_by or "").startswith(operations.AGENT_PREFIX))
         agents_note = f", {by_agents} by agents" if by_agents else ""
@@ -383,7 +384,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             worker = f" [{c.worker}]" if c.worker else ""
             routing = _routing_label(c)
             routing = f"  {{{routing}}}" if routing else ""
-            print(f"  - {c.id}{worker}  ({c.file}){routing}{desc}")
+            mark = "  (human only)" if human_only.matches(c.id, humans) else ""
+            print(f"  - {c.id}{worker}{mark}  ({c.file}){routing}{desc}")
 
     open_cards = [c for g in result.groups if g.color != canvas.APPROVED for c in g.cards]
     if any(c.tier for c in open_cards):
