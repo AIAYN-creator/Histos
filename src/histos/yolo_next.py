@@ -9,7 +9,7 @@ reviewer, or a proposal that got no valid review in 3 tries (it stays a proposal
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import canvas, contract, critical, events, frontmatter, operations, private, yolo, yolo_budget
@@ -24,6 +24,7 @@ class Action:
     kind: str
     card: str | None = None
     reason: str | None = None
+    left: tuple = field(default=(), compare=False)  # when this turn stopped the session: left()
 
     def __str__(self) -> str:
         return " ".join(x for x in (self.kind, self.card or self.reason) if x)
@@ -141,7 +142,29 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
         return Action(WAIT) if outstanding else Action(STOP, reason="budget")
     if as_identity and _any_backlog(color, parked):
         return Action(WAIT)
-    return Action(STOP, reason="backlog_empty")
+    done = all(c == canvas.APPROVED for c in color.values())
+    return Action(STOP, reason=yolo.BACKLOG_EMPTY if done else yolo.WAITING_FOR_HUMAN)
+
+
+def left(data: dict, state: dict) -> list[dict]:
+    """The cards not approved yet and what each one waits for, parked ones first: they're usually
+    what holds the rest."""
+    parked = {p["card"]: p["reason"] for p in state.get("parked") or []}
+    by_id = {c["id"]: c for c in canvas.cards(data)}
+    out = []
+    for card_id, card in by_id.items():
+        if card["color"] == canvas.APPROVED:
+            continue
+        if card_id in parked:
+            why = f"parked: {parked[card_id]}"
+        elif card["color"] == canvas.BLOCKED:
+            needs = [e["fromNode"] for e in canvas.incoming_edges(data, card_id)
+                     if by_id.get(e["fromNode"], card)["color"] != canvas.APPROVED]
+            why = "blocked by " + ", ".join(needs)
+        else:
+            why = operations.STATE_NAMES[card["color"]].lower()
+        out.append({"card": card_id, "why": why})
+    return sorted(out, key=lambda x: x["card"] not in parked)
 
 
 def _any_backlog(color: dict, parked: set[str]) -> bool:

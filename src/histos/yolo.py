@@ -31,6 +31,9 @@ STATUS_RUNNING = "running"
 STATUS_STOPPED = "stopped"
 STATUS_FINISHED = "finished"
 SCHEMA_FILENAME = "histos-yolo.schema.json"
+BACKLOG_EMPTY = "backlog_empty"            # every card is approved
+WAITING_FOR_HUMAN = "waiting_for_human"    # cards are left, but only the human can unblock them
+FINISHING = (BACKLOG_EMPTY, WAITING_FOR_HUMAN)  # the agents have nothing left to do: the session closes
 
 
 @dataclass(frozen=True)

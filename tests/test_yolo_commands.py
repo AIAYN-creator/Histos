@@ -217,7 +217,7 @@ def test_someone_elses_card_is_not_the_sessions(chain, monkeypatch, capsys, tmp_
     run(monkeypatch, chain, "assign", "cod-a", "--worker", "parent")
     propose(monkeypatch, chain, tmp_path, "cod-a")
     assert yolo.load(chain).state["cards"] == {}
-    assert ask(monkeypatch, chain, capsys, "r1") == "stop backlog_empty"
+    assert ask(monkeypatch, chain, capsys, "r1") == "stop waiting_for_human"
 
 
 def test_three_rejections_park_the_card(chain, monkeypatch, capsys, tmp_path):
@@ -227,9 +227,26 @@ def test_three_rejections_park_the_card(chain, monkeypatch, capsys, tmp_path):
         propose(monkeypatch, chain, tmp_path, "cod-a")
         assert run(monkeypatch, chain, "yolo", "review", "cod-a", "--reviewer", "r1", "--reject",
                    "--feedback", f"no {n}") == 0
-    assert ask(monkeypatch, chain, capsys, "o1") == "stop backlog_empty"  # parked, and cod-b waits for it
+    capsys.readouterr()
+    assert run(monkeypatch, chain, "yolo", "next", "--as", "o1") == 0
+    out = capsys.readouterr()
+    assert out.out.strip() == "stop waiting_for_human"
+    assert "cod-a (parked: rejections); cod-b (blocked by cod-a)" in out.err
+    assert yolo.load(chain) is None  # it closes the session, like backlog_empty
     archived = json.loads(next((chain / ".histos").glob("yolo-*.json")).read_text(encoding="utf-8"))
     assert [(p["card"], p["reason"]) for p in archived["parked"]] == [("cod-a", "rejections")]
+    assert archived["status"] == "finished" and archived["stop_reason"] == "waiting_for_human"
+    assert [x["card"] for x in archived["left"]] == ["cod-a", "cod-b"]
+
+
+def test_backlog_empty_only_when_every_card_is_approved(chain, monkeypatch, capsys):
+    data = canvas.load(chain)
+    for card in canvas.cards(data):
+        card["color"] = canvas.APPROVED
+    canvas.save(chain, data)
+    assert run(monkeypatch, chain, "yolo", "next", "--as", "o1") == 0
+    out = capsys.readouterr()
+    assert out.out.strip() == "stop backlog_empty" and "left for the human" not in out.err
 
 
 def test_assign_with_a_broken_yolo_state_changes_nothing(chain, monkeypatch, capsys):

@@ -323,6 +323,8 @@ In a real terminal: it asks you to type the vault's name, so no agent can start 
 
 ### Parked cards
 
+When agents have nothing left to do, the session closes for one of two reasons: `backlog_empty`, every card is approved; or `waiting_for_human`, there are cards left but they wait for you: a parked one, the ones it blocks, or a proposal to review. `yolo next` lists them. Once you've dealt with them, start a new session for the rest.
+
 A card yolo couldn't finish — three spent attempts, three rejections, or a change only you can make (a guide, the config, the evals, the plan) — goes back to Backlog with a `status_note` saying why, and the session leaves it alone. Its card branch is kept. Fix what it needed (`histos describe`, a guide change) and work it normally, or leave it for your next session.
 
 A proposal that got no valid review in three tries (the reviewer's run failed, or its answer had no readable verdict) stays in **Proposal pending review** for you to review yourself; its work is on its card branch, which yolo didn't merge. Why an output was refused: `.histos/yolo/rejected/`.

@@ -237,6 +237,8 @@ def cmd_yolo_next(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(action)
+    if action.reason == yolo.WAITING_FOR_HUMAN:  # on stderr: stdout is the one action, for whoever parses it
+        print("left for the human: " + "; ".join(f"{x['card']} ({x['why']})" for x in action.left), file=sys.stderr)
     return 0
 
 
