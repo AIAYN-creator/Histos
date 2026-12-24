@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import canvas, contract, critical, events, frontmatter, operations, yolo, yolo_budget
+from . import canvas, contract, critical, events, frontmatter, operations, private, yolo, yolo_budget
 from .hostqueue import uses_repo
 
 BUILD, REVIEW, WAIT, STOP = "build", "review", "wait", "stop"
@@ -104,7 +104,9 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     can_review = as_identity is None or role in ("reviewer", "orchestrator")
     taken = _taken_by(vault_root, state, data)
     mine = set(state.get("cards") or {}) | set(taken)
-    parked = yolo.parked_ids(state)
+    hidden = private.patterns(vault_root)
+    # A private card is the human's: an agent can't read it, so it can't build or review it either.
+    parked = yolo.parked_ids(state) | {c["id"] for c in canvas.cards(data) if private.matches(c["id"], hidden)}
     order = _ordered(vault_root, data)
     color = {c["id"]: c["color"] for c in canvas.cards(data)}
 
