@@ -2,6 +2,24 @@
 
 All notable changes to Histos. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each released version has its [GitHub Release](https://github.com/AIAYN-creator/Histos/releases) with the desktop app attached.
 
+## [4.0.2] - 2026-12-24
+
+What the first real yolo sessions without `--run` asked for.
+
+### Added
+
+- **Private cards** (`private.py`): `private: ["eva-*"]` in `histos.config.yaml`. `histos status` and `histos context` show only the id and state of those cards, and yolo never hands them out. The human still sees them in Obsidian, the desktop app and `histos diff`.
+- **`histos yolo status` shows the last session once it's over** (`yolo_summary.py`): why it stopped, time running, tokens, cards approved and parked, rejections and what's left. It works for earlier sessions too.
+- **A desktop notification when a yolo session stops**, with why. `histos notify --off` mutes it.
+
+### Changed
+
+- **A new stop reason, `waiting_for_human`:** cards are left, but only you can unblock them. `backlog_empty` now means every card is approved. Both close the session, and `histos yolo next` lists what's left. Instructions that wait for `stop backlog_empty` should accept `stop waiting_for_human` too.
+
+### Fixed
+
+- **Without `--run`, the budget counted every Claude Code session on the machine.** It now counts the sessions opened in the vault or the repository, and those that take part in the yolo session from another folder.
+
 ## [4.0.1] - 2026-12-24
 
 ### Fixed
@@ -291,6 +309,8 @@ Found in the v3 audit (dependency scan, static analysis, manual review of every 
 
 First version: the formal `.canvas` schema, card frontmatter, the CLI (`init`, `add-card`, `link`, `describe`, `assign`, `context`, `propose`, `diff`, `approve`, `reject`, `status`, `validate`) and the agent instructions (`AGENTS.md`/`CLAUDE.md`).
 
+[4.0.2]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.2
+[4.0.1]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.1
 [4.0.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.0
 [3.5.3]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.3
 [3.5.2]: https://github.com/AIAYN-creator/Histos/releases/tag/v3.5.2
