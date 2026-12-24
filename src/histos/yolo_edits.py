@@ -17,22 +17,6 @@ from .errors import HistosError
 APPLY_DIR = Path(events.LOG_DIR) / "yolo" / "apply"
 RUN_LOCK = Path(events.LOG_DIR) / "yolo" / "run.lock"  # held while a process runs the session
 
-FORMAT_RULES = """- You have no tools: you can't open files or run anything. You change files by writing blocks.
-- After `## Output`, first a short summary of what you did and how it meets the card's "Done when":
-  that is the proposal. Then the blocks, one per change, exactly like this:
-
-FILE: src/app.py
-<<<<<<< SEARCH
-the exact lines there now
-=======
-the new lines
->>>>>>> REPLACE
-
-- SEARCH must be whole lines, copied exactly, that appear only once in the file. Leave it empty to
-  create a new file. You can't delete or rename files.
-- You may only change files matching: {writable}
-"""
-
 
 @dataclass(frozen=True)
 class Answer:

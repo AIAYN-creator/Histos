@@ -342,7 +342,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models`, `reviewer_model` and `until` if set |
 | `yolo_resumed` | `yolo resume` (human) | `session` |
 | `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `dirty_tree`: the repository has changes Histos didn't make, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
-| `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, or the builder's) |
+| `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, `context_too_big`, or the builder's) |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |
@@ -392,6 +392,8 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
   ```
 
   The `url` must be on this machine (`127.0.0.1` or `localhost`), and Histos follows no redirect and uses no proxy: the prompt carries your code. `timeout_sec` defaults to 1800, and `model_ids` is optional. A server that is down, loading or busy (503) spends no attempt: Histos tries again after 5, 15, 30, 60 and 120 seconds, and then stops the session with `worker_down`. Any other error, an answer that isn't as expected or one cut off by its length spends the attempt. Closing a request that ran out of time doesn't guarantee that the server stops computing it.
+
+  It can't open files, so its prompt carries everything, always in this order: the rules, `PROJECT.md` and `ARCHITECTURE.md`, the card, the files the card names (their path, or just the name if only one file has it), the files that the commits of its dependencies touched, and why its last attempt was refused. Only files git follows, and never a `.env`, a key, anything that isn't text or over 200 KB, or the files of a `private` dependency. The limit is `max_context_tokens`, 8,000 by default, counting 3 characters per token and keeping a quarter for the answer. If it doesn't fit, the files of its dependencies go first, whole and from the largest, and the prompt says which. If the card and the files it names don't fit either, the card is set aside with `context_too_big` and spends no attempt.
 
   It changes files by writing blocks after its summary, and Histos applies them:
 

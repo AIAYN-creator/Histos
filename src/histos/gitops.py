@@ -16,7 +16,7 @@ from pathlib import Path
 from .errors import HistosError
 
 ALLOWED = frozenset({"rev-parse", "status", "switch", "branch", "merge", "commit", "push", "log", "add",
-                     "merge-base", "diff"})
+                     "merge-base", "diff", "ls-files"})
 PROTECTED = frozenset({"main", "master"})
 CARD_SUFFIX = "-cards/"  # yolo-cards/<card>: git can't hold both "yolo" and "yolo/<card>"
 FORBIDDEN_FLAGS = frozenset({"--force", "-f", "--force-with-lease", "-D", "--delete-force"})
@@ -79,6 +79,17 @@ def changed_paths(repo: Path) -> list[str]:
     """Every file that isn't as the last commit has it, new ones included (read only)."""
     fields = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").stdout.split("\0")
     return [f[3:] for f in fields if f]
+
+
+def tracked_files(repo: Path) -> list[str]:
+    return [f for f in _git(repo, "ls-files", "-z").stdout.split("\0") if f]
+
+
+def files_of_card(repo: Path, card_id: str) -> list[str]:
+    """What the commits made for a card touched, newest first (read only)."""
+    out = _git(repo, "log", "--format=", "--name-only", "-z", "--fixed-strings",
+               f"--grep=Coordinated-by: Histos ({card_id})").stdout
+    return list(dict.fromkeys(name for f in out.split("\0") if (name := f.strip("\n"))))
 
 
 def assert_clean(repo: Path) -> None:

@@ -113,7 +113,7 @@ def test_three_failures_set_the_card_aside_and_its_blocks_are_undone(env, server
 
     def reply(body):
         prompt = body["messages"][0]["content"]
-        if "card cod-a." in prompt and not prompt.startswith("You are the reviewer"):
+        if prompt.startswith("You build") and "# The card: cod-a\n" in prompt:
             return 200, answer(PROPOSAL + block("src/a.py", "", "BAD\n") + block("README.md", "hi\n", "BAD\n"))
         return builds_and_reviews(body)
     server.script = [reply]
