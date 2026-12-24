@@ -66,6 +66,8 @@ histos approve cap1                                     # applies the proposal t
 histos done lab1 [--note "..."] [--hours 2.5]            # closes a task you did yourself (assigned with --by human):
                                                         # no document; asks you to type the card's name
 histos reject cap1 [--feedback "..."]                   # discards the proposal -> Backlog, feedback in status_note
+histos prices [update]                                  # the token prices in force; 'update' downloads the public
+                                                        # list, shows what changes and asks you to confirm
 histos retry cap1                                       # 3 more attempts after the evals failed 3 times
 histos accept-edit cap1 [cap2...]                       # accepts your own hand edits to a card's .md
 histos guide approve|reject PROJECT.md [--feedback ".."]

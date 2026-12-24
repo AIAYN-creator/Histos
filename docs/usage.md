@@ -125,6 +125,19 @@ histos done lab-column --note "Fractions 12-18, 340 mg" --hours 2.5
 
 It only takes cards assigned with `--by human` that no agent has worked, and never during a yolo session. The hours are the ones you give: a column running overnight isn't a night of work, so without `--hours` Histos says "no data". `status`, `estimate --coverage` and `report` show these tasks as `human`, apart from the agents' figures, and no tokens are counted for them.
 
+## What the tokens cost
+
+`status` and `report` show what the tokens would have cost through the API. With a subscription it isn't what you pay, only a way to compare. Histos knows the prices of the Claude models; for newer ones, or Gemini and OpenAI, download the public list that [LiteLLM](https://github.com/BerriAI/litellm) keeps:
+
+```bash
+histos prices update   # downloads it, shows what changes and asks you to confirm
+histos prices          # the prices in force, without the network
+```
+
+It is the only command that uses the network, and the request carries nothing about you or your project. If the download fails or looks wrong, nothing changes. `histos doctor` reminds you after 60 days. Your own rates go in `token_pricing` and always win.
+
+A `~` before the cost means part of it was assumed: a message from before the first price you downloaded, a transcript that doesn't say which kind of cache it wrote to, or a rate nobody published.
+
 ## Desktop notifications
 
 Histos triggers non-blocking desktop notifications when:
