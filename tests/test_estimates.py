@@ -204,7 +204,7 @@ def test_coverage_outputs_agent_time_by_model(monkeypatch, capsys):
         review=[],
         models=[("Model-A", 5), ("Model-B", 2)],
     )
-    monkeypatch.setattr("histos.operations.coverage", lambda home=None: fake)
+    monkeypatch.setattr("histos.operations.coverage", lambda home=None, **options: fake)
     capsys.readouterr()
     res = cmd_estimate(Namespace(coverage=True))
     assert res == 0

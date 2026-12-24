@@ -17,6 +17,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **Prices of the Claude 5 models**, built in: their cost no longer comes out empty, and a yolo budget only in dollars works with them.
 - **Workers of type `openai-http`**: `yolo start --run` can use a model served on this machine (llama-server and the like). Only on `127.0.0.1`, one request at a time. If its server is down the session stops with `worker_down` and the card loses no attempt.
 - **A local model can change code**: it writes SEARCH/REPLACE blocks and Histos applies them, all or none, only in the files `oracle.writable` allows. A power cut halfway is undone on resume.
+- **Closed cards too far from their estimate no longer count for the next ones**, such as one left In progress overnight. `estimate --coverage` and `report` list them with the reason, and `--include-outliers` puts them back.
 - **A local model is given the files it needs**: the ones the card names and the ones its dependencies changed, up to `max_context_tokens`. What doesn't fit is left out whole, and the prompt says so.
 - **A builder is told why its previous attempt was refused.**
 - **Your tests decide, with `oracle.command`**: in `yolo start --run`, a code card is only proposed if they pass, and a worker that changes files outside `oracle.writable` loses the attempt. Without `oracle` in the config, nothing changes.

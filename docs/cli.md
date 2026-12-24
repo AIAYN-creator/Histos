@@ -11,7 +11,9 @@ histos status                                           # cards by status, with 
                                                         # and token/cost summary (when local transcripts exist)
 histos estimate --coverage                              # read only: closed cards per estimate group, model,
                                                         # and executor (enough yet?) plus open card coverage
-histos report [--output REPORT.md] [--include-archived] # writes Markdown report with metrics, Gantt and PERT
+                                                        # --include-outliers: also count the ones left out
+histos report [--output REPORT.md] [--include-archived] [--include-outliers]
+                                                        # writes Markdown report with metrics, Gantt and PERT
 histos plan propose --file plan.yaml                    # the whole card table as one plan (nothing created yet)
 histos plan diff                                        # the plan: cards, levels (what runs in parallel), warnings
 histos add-card cap1 --title "Intro" [--description "..."] [--done-when "..."]

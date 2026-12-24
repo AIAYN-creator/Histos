@@ -90,6 +90,7 @@ class ProjectMetrics:
     by_approver: list[GroupStats] = field(default_factory=list)
     by_reviewer_model: list[ReviewerModelStats] = field(default_factory=list)
     human_tasks: list[history.HumanTask] = field(default_factory=list)  # closed with `done`
+    excluded: list[estimates.Excluded] = field(default_factory=list)  # in the totals, but in no median or ratio
 
 
 def _by_reviewer_model(log_events: list[dict], aliases: dict[str, str] | None) -> list[ReviewerModelStats]:
@@ -271,6 +272,7 @@ def compute(
     tokens_summary: tokens.ProjectTokenSummary | None = None,
     aliases: dict[str, str] | None = None,
     human_tasks: list[history.HumanTask] | None = None,
+    excluded: list[estimates.Excluded] | None = None,
 ) -> ProjectMetrics:
     all_cards = canvas.cards(data)
     approved = [c for c in all_cards if c.get("color") == canvas.APPROVED]
@@ -279,6 +281,7 @@ def compute(
     by_the_human = {t.card for t in human_tasks or []}  # their own section: they have no tier, model or evals
     approved = [c for c in approved if c["id"] not in by_the_human]
 
+    left_out = {e.sample.card for e in excluded or []}
     accuracy_cards: list[CardAccuracy] = []
     abs_errors: list[float] = []
     p80_flags: list[bool] = []
@@ -302,10 +305,12 @@ def compute(
             r_p80 = _as_float((est_block.get("review_hours") or {}).get("p80") if isinstance(est_block.get("review_hours"), dict) else None)
             if a_p80 is not None and r_p80 is not None:
                 within_p80 = act_h <= (a_p80 + r_p80)
-                p80_flags.append(within_p80)
+                if cid not in left_out:
+                    p80_flags.append(within_p80)
 
         if err is not None:
-            abs_errors.append(abs(err))
+            if cid not in left_out:
+                abs_errors.append(abs(err))
             if cid not in init_set and err > 0:
                 slipped.append(cid)
         accuracy_cards.append(CardAccuracy(card=cid, estimated_hours=est_h, actual_hours=act_h,
@@ -393,6 +398,7 @@ def compute(
         pert_critical_sd=cp_sd,
         tokens=tokens_summary,
         human_tasks=list(human_tasks or []),
+        excluded=list(excluded or []),
     )
 
 
@@ -420,7 +426,8 @@ def _merge_archived_canvas(vault_root: Path, data: dict) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def from_vault(vault_root: Path, include_archived: bool = False, aliases: dict[str, str] | None = None) -> ProjectMetrics:
+def from_vault(vault_root: Path, include_archived: bool = False, aliases: dict[str, str] | None = None,
+               include_outliers: bool = False) -> ProjectMetrics:
     if aliases is None:
         try:
             cfg = config.load(vault_root)
@@ -437,7 +444,9 @@ def from_vault(vault_root: Path, include_archived: bool = False, aliases: dict[s
             cards_meta[card["id"]] = frontmatter.read(md_path)[0]
     vault_samples = history.vault_samples(vault_root)
     all_samples, ids_by_vault = history.read_all()
-    rows = estimates.typed(all_samples, ids_by_vault)
+    kept, excluded = (all_samples, []) if include_outliers else estimates.typical(all_samples)
+    rows = estimates.typed(kept, ids_by_vault)
+    here = {s.vault for s in vault_samples}
     log_events = events.read(vault_root)
     tokens_summary = tokens.summarize_vault(
         vault_root,
@@ -447,4 +456,5 @@ def from_vault(vault_root: Path, include_archived: bool = False, aliases: dict[s
     return compute(
         vault_root.resolve().name, data, cards_meta, vault_samples, rows, log_events,
         tokens_summary=tokens_summary, aliases=aliases, human_tasks=history.human_tasks(vault_root),
+        excluded=[e for e in excluded if e.sample.vault in here],
     )

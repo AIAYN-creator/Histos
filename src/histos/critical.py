@@ -181,7 +181,7 @@ def _weigh(vault_root: Path, data: dict, review_clock: str) -> tuple[dict[str, f
     from . import estimates, history, operations
 
     found, card_ids = history.read_all()
-    rows = estimates.typed(found, card_ids)
+    rows = estimates.typed(estimates.typical(found)[0], card_ids)
     if not rows:
         return {}, True
     progress = history.open_progress(vault_root, datetime.now(timezone.utc))

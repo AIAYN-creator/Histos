@@ -28,10 +28,7 @@ def cmd_estimate(args: argparse.Namespace) -> int:
             aliases = cfg.model_aliases
     except Exception:
         aliases = None
-    if aliases:
-        report = operations.coverage(aliases=aliases)
-    else:
-        report = operations.coverage()
+    report = operations.coverage(aliases=aliases, include_outliers=getattr(args, "include_outliers", False))
     if not report.samples:
         _human(report.human)
         print("no closed cards yet: estimates start after the first approvals with histos 3.1+")
@@ -57,6 +54,11 @@ def cmd_estimate(args: argparse.Namespace) -> int:
           f"review {report.open_with_review} of {report.open_cards}")
 
     _human(report.human)
+    if report.excluded:
+        print(f"\nLeft out of the estimates ({len(report.excluded)}; --include-outliers counts them)")
+        for e in report.excluded:
+            vault = report.vault_names.get(e.sample.vault, e.sample.vault)
+            print(f"  {vault} · {e.sample.card}: the agent took {e.real_hours:.2f} h, estimated {e.estimated_hours:.2f} h -- {e.reason}")
     if report.outliers:
         print(f"\nAgent time over {estimates.OUTLIER_AGENT_HOURS // 24} days (forgotten In progress?)")
         for s in report.outliers:
@@ -85,7 +87,8 @@ def _table(title: str, groups: list[tuple]) -> None:
 def cmd_report(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
-        res = report.write_report(vault_root, output=args.output, include_archived=args.include_archived)
+        res = report.write_report(vault_root, output=args.output, include_archived=args.include_archived,
+                                  include_outliers=args.include_outliers)
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

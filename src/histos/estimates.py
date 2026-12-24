@@ -357,6 +357,46 @@ def for_card(rows: list[Row], tier: str | None, type_: str | None, dependencies:
     return CardEstimate(agent=agent, review=estimate(rows, review_groups(type_), review_value))
 
 
+# --- Outliers ------------------------------------------------------------------------------
+
+MAX_MADS = 3.5           # dec-tiempo-activo
+MIN_TO_JUDGE = 20        # with fewer closed cards nothing is left out
+FLOOR_HOURS = 1 / 60     # less than a minute counts as one, or its logarithm would run away
+
+
+@dataclass(frozen=True)
+class Excluded:
+    """A closed card too far from its estimate to say what is usual: a night left In progress, say."""
+    sample: Sample
+    real_hours: float
+    estimated_hours: float
+    mads: float  # how far from the usual, in median absolute deviations
+
+    @property
+    def reason(self) -> str:
+        times = max(self.real_hours, FLOOR_HOURS) / max(self.estimated_hours, FLOOR_HOURS)
+        how = f"{times:.0f} times its estimate" if times >= 1 else f"1/{1 / times:.0f} of its estimate"
+        return f"{how}, {self.mads:.1f} MAD from the usual (the limit is {MAX_MADS})"
+
+
+def typical(samples: list[Sample]) -> tuple[list[Sample], list[Excluded]]:
+    """(the samples that say what is usual, the ones left out, furthest first). It compares the
+    agent's time with its estimate, as a ratio in logarithms: the median and the median absolute deviation,
+    which a few wild values can't move. A card without an estimate can't be judged and stays."""
+    judged = [(math.log(max(s.agent_hours, FLOOR_HOURS) / max(s.estimated_hours, FLOOR_HOURS)), s)
+              for s in samples if s.estimated_hours]
+    if len(judged) < MIN_TO_JUDGE:
+        return list(samples), []
+    middle = statistics.median(ratio for ratio, _ in judged)
+    mad = statistics.median(abs(ratio - middle) for ratio, _ in judged)
+    if mad == 0:  # over half are the same: there is no scale to measure the others with
+        return list(samples), []
+    out = [Excluded(s, s.agent_hours, s.estimated_hours, abs(ratio - middle) / mad) for ratio, s in judged
+           if abs(ratio - middle) / mad > MAX_MADS]
+    gone = {(e.sample.vault, e.sample.card) for e in out}
+    return [s for s in samples if (s.vault, s.card) not in gone], sorted(out, key=lambda e: -e.mads)
+
+
 # --- Coverage ------------------------------------------------------------------------------
 
 TIER_ORDER = ("fast", "exec", "reasoning")  # cheapest first, for listings

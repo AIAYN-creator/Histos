@@ -235,6 +235,8 @@ Histos learns how long *your* cards take from *your* closed cards — all your v
 
 **How far along is the data?** `histos estimate --coverage` lists, for every group of similar cards, how many closed cards it has and how many it still needs — and how many of your open cards would get an estimate right now. It only reads.
 
+**A card forgotten overnight doesn't spoil the estimates.** Histos compares each closed card's agent time with its estimate, and leaves out of the medians and percentiles the ones over 3.5 median absolute deviations (MAD) from the usual. It needs at least 20 closed cards with an estimate, and a card without one is never left out. `histos estimate --coverage` and `histos report` list what was left out and why, the project's totals still count it, and `--include-outliers` puts it back. The log never changes.
+
 **The critical path** is the remaining chain of cards that takes longest: if any card on it slips, the end slips. `histos status` names it on its last line —
 
 ```
