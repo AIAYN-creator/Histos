@@ -24,7 +24,7 @@ def test_doctor_healthy_vault_passes_and_does_not_mutate(tmp_path, monkeypatch, 
     rc = run(monkeypatch, tmp_path, "doctor")
     out = capsys.readouterr().out
     assert rc == 0
-    assert "OK (14 checks passed)" in out
+    assert "OK (15 checks passed)" in out
     assert (tmp_path / ".histos" / "events.jsonl").read_text(encoding="utf-8") == events_before
     assert (tmp_path / ".histos.lock").exists() == lock_existed
 
@@ -34,8 +34,8 @@ def test_doctor_json_output(initialized_vault, monkeypatch, capsys):
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
-    assert payload["counts"] == {"ok": 14, "warn": 0, "fail": 0}
-    assert len(payload["findings"]) == 14
+    assert payload["counts"] == {"ok": 15, "warn": 0, "fail": 0}
+    assert len(payload["findings"]) == 15
 
 
 def test_doctor_missing_canvas_and_corrupt_canvas(tmp_path, monkeypatch):
