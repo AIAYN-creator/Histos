@@ -12,6 +12,7 @@ Missing file: None, the normal case. A file that exists but is invalid is an err
 from __future__ import annotations
 
 import json
+import urllib.parse
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -22,7 +23,10 @@ from .errors import HistosError
 
 FILENAME = "workers.json"
 SCHEMA_FILENAME = "histos-workers.schema.json"
-TYPES_THIS_VERSION = ("cli-headless",)
+CLI, HTTP = "cli-headless", "openai-http"
+HTTP_TIMEOUT_SEC = 1800  # a CPU takes minutes to answer
+HTTP_CARD_TYPES = ("cod",)  # a small model isn't given decisions unless the human says so
+HTTP_HOSTS = ("127.0.0.1", "localhost")
 MODEL = "{model}"      # in a command: Histos puts there the id of the model it wants
 REQUESTED = "requested"  # Histos named the model in the command
 DECLARED = "declared"    # only what the configuration or the orchestrator says
@@ -39,6 +43,10 @@ class Worker:
     host: str
     token_source: dict
     model_ids: dict = field(default_factory=dict)
+    card_types: tuple[str, ...] = ()        # the card prefixes it takes; empty: any
+    url: str = ""                           # openai-http: where its server listens
+    max_context_tokens: int | None = None   # openai-http: the most its prompt may take
+    model_id: str = ""                      # openai-http: what to call the model of this run (`using`)
 
     @property
     def metered(self) -> bool:
@@ -47,6 +55,9 @@ class Worker:
     def serves(self, model: str | None, aliases: dict[str, str] | None = None) -> bool:
         target = _canon(model, aliases)
         return target is not None and any(_canon(m, aliases) == target for m in self.models)
+
+    def takes(self, card_id: str | None) -> bool:
+        return not self.card_types or card_id is None or card_id.split("-", 1)[0] in self.card_types
 
     @property
     def passes_model(self) -> bool:
@@ -58,12 +69,15 @@ class Worker:
         return self.passes_model or len(self.models) == 1
 
     def using(self, model: str | None, aliases: dict[str, str] | None = None) -> "Worker":
-        """This worker with {model} in its command replaced by the id its CLI understands."""
-        if not self.passes_model:
+        """This worker with {model} in its command replaced by the id its CLI understands. An HTTP
+        one is told the model in its request."""
+        if not self.passes_model and self.type != HTTP:
             return self
         name = next((m for m in self.models if _canon(m, aliases) == _canon(model, aliases)), None)
         if name is None:
             raise HistosError(f"worker '{self.name}' doesn't serve {model}")
+        if self.type == HTTP:
+            return replace(self, model_id=self.model_ids.get(name, name))
         return replace(self, command=tuple(arg.replace(MODEL, self.model_ids[name]) for arg in self.command))
 
     def model_record(self, model: str | None) -> dict:
@@ -87,24 +101,25 @@ class Registry:
         return next((w for w in self.workers if w.name == name), None)
 
     def for_card(self, approved_model: str | None, approved_executor: str | None,
-                 allowed_names, aliases: dict[str, str] | None = None) -> Worker | None:
-        """Both keys: allowed in the vault AND serving the card's approved model. With an
-        approved executor, that worker or none."""
+                 allowed_names, aliases: dict[str, str] | None = None, *, card_id: str | None = None) -> Worker | None:
+        """Both keys: allowed in the vault AND serving the card's approved model; and it must take
+        cards of that type. With an approved executor, that worker or none."""
         allowed = set(allowed_names or ())
         if approved_executor:
             w = self.find(approved_executor)
-            return w if w and w.name in allowed and w.serves(approved_model, aliases) else None
-        return next((w for w in self.workers if w.name in allowed and w.serves(approved_model, aliases)), None)
+            return w if w and w.name in allowed and w.serves(approved_model, aliases) and w.takes(card_id) else None
+        return next((w for w in self.workers
+                     if w.name in allowed and w.serves(approved_model, aliases) and w.takes(card_id)), None)
 
     def reviewers_for(self, builder: Worker, builder_model: str | None, allowed_names,
-                      aliases: dict[str, str] | None = None) -> list[Worker]:
+                      aliases: dict[str, str] | None = None, *, card_id: str | None = None) -> list[Worker]:
         """Workers that can review a card: first those serving another model (different blind
         spots), and last the builder's own worker, run as a separate session."""
         allowed = set(allowed_names or ())
         target = _canon(builder_model, aliases)
-        others = [w for w in self.workers if w.name in allowed
+        others = [w for w in self.workers if w.name in allowed and w.takes(card_id)
                   and any(_canon(m, aliases) != target for m in w.models)]
-        same = [builder] if builder.name in allowed else []
+        same = [builder] if builder.name in allowed and builder.takes(card_id) else []
         return others + [w for w in same if w not in others]
 
 
@@ -117,6 +132,14 @@ def _canon(model: str | None, aliases: dict[str, str] | None) -> str | None:
     from .estimates import normalize_model  # estimates imports history; keep this module light
     name = normalize_model(model, aliases)
     return name.lower() if name else None
+
+
+def local_port_and_path(url: str) -> tuple[int, str]:
+    """(port, path before /v1/...) of an openai-http worker. ValueError unless it's this machine."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or parts.hostname not in HTTP_HOSTS or "@" in parts.netloc or parts.query or parts.fragment:
+        raise ValueError(url)
+    return parts.port or 80, parts.path.rstrip("/").removesuffix("/v1")
 
 
 def path(home: Path | None = None) -> Path:
@@ -150,8 +173,14 @@ def validate(raw: object) -> list[str]:
             if missing:
                 errors.append(f"workers/{i}/model_ids: the command uses {MODEL}, so it needs the id its CLI "
                               f"understands for {', '.join(map(str, missing))}")
-        if w.get("type") in ("openai-http",):
-            errors.append(f"workers/{i}/type: 'openai-http' needs Histos 4.1")
+        foreign = ("command",) if w.get("type") == HTTP else ("url", "max_context_tokens")
+        errors += [f"workers/{i}/{key}: a worker of type '{w.get('type')}' doesn't have it" for key in foreign if key in w]
+        if w.get("type") == HTTP and isinstance(w.get("url"), str):
+            try:
+                local_port_and_path(w["url"])
+            except ValueError:
+                errors.append(f"workers/{i}/url: must be on this machine, like http://127.0.0.1:8080 -- "
+                              "Histos sends your code there")
     return errors
 
 
@@ -167,10 +196,12 @@ def load(home: Path | None = None) -> Registry | None:
     if errors:
         raise HistosError(f"{target} is invalid:\n  " + "\n  ".join(errors))
     return Registry(tuple(
-        Worker(name=w["name"], type=w["type"], command=tuple(w["command"]), models=tuple(w["models"]),
-               max_concurrency=w["max_concurrency"], timeout_sec=w["timeout_sec"],
+        Worker(name=w["name"], type=w["type"], command=tuple(w.get("command") or ()), models=tuple(w["models"]),
+               max_concurrency=w.get("max_concurrency", 1), timeout_sec=w.get("timeout_sec", HTTP_TIMEOUT_SEC),
                host=w.get("host") or "local", token_source=dict(w["token_source"]),
-               model_ids=dict(w.get("model_ids") or {}))
+               model_ids=dict(w.get("model_ids") or {}),
+               card_types=tuple(w.get("card_types") or (HTTP_CARD_TYPES if w["type"] == HTTP else ())),
+               url=w.get("url") or "", max_context_tokens=w.get("max_context_tokens"))
         for w in raw["workers"]
     ))
 

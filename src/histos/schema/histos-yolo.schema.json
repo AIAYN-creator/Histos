@@ -51,6 +51,7 @@
         "backlog_empty",
         "waiting_for_human",
         "branch_guard",
+        "worker_down",
         "no_token_source"
       ]
     },

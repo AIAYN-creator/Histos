@@ -47,7 +47,9 @@ def test_a_valid_file_loads(home):
     ({"command": []}, "command"),
     ({"command": [""]}, "command"),
     ({"max_concurrency": 0}, "max_concurrency"),
-    ({"type": "openai-http"}, "4.1"),
+    ({"type": "openai-http"}, "url"),
+    ({"url": "http://127.0.0.1:8080"}, "url"),
+    ({"card_types": []}, "card_types"),
     ({"token_source": {"kind": "unmetered", "reason": "  "}}, "token_source"),
     ({"token_source": {"kind": "unmetered"}}, "token_source"),
 ])

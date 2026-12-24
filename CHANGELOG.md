@@ -15,6 +15,8 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **`histos done <id> [--note] [--hours]`**: closes a task you did yourself, such as a lab experiment, without a document to propose. Only for cards assigned with `--by human`, and it asks you to type the card's name. `status`, `estimate --coverage` and `report` list these tasks apart from the agents'.
 - **`histos prices update`** downloads the public price list of the Claude, Gemini and OpenAI models, shows what changes and asks you to confirm; `histos prices` shows the ones in force. Each message is priced with the price of its day. It is the only command that uses the network.
 - **Prices of the Claude 5 models**, built in: their cost no longer comes out empty, and a yolo budget only in dollars works with them.
+- **Workers of type `openai-http`**: `yolo start --run` can use a model served on this machine (llama-server and the like). Only on `127.0.0.1`, one request at a time. If its server is down the session stops with `worker_down` and the card loses no attempt.
+- **`card_types`** in `workers.json`: which cards a worker takes. A local model gets only `cod-` unless you say otherwise.
 
 ### Changed
 

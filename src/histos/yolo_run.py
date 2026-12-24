@@ -14,7 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, lock,
+from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, http_adapter, lock,
                operations, workers, yolo, yolo_budget, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
@@ -59,8 +59,9 @@ class Runner:
     def __init__(self, vault_root: Path, adapters=None, max_threads: int = 4, poll: float = 0.2) -> None:
         self.vault = vault_root
         if adapters is None:
-            if cli_adapter.TYPE not in execution.ADAPTERS:
-                cli_adapter.register()
+            for adapter in (cli_adapter, http_adapter):
+                if adapter.TYPE not in execution.ADAPTERS:
+                    adapter.register()
             adapters = execution.ADAPTERS
         self.adapters = adapters
         self.registry = workers.load()
@@ -122,7 +123,8 @@ class Runner:
                         self._stop_session("human")
                     else:
                         killed = cli_adapter.kill_all()
-                        print(f"killed {killed} worker process(es)")
+                        cut = http_adapter.cancel_all()
+                        print(f"killed {killed} worker process(es)" + (f", cut {cut} request(s)" if cut else ""))
                         break
         finally:
             self.pool.shutdown(wait=interrupted < 2, cancel_futures=True)
@@ -182,7 +184,7 @@ class Runner:
             self._park(card_id, "no_model")
             return True
         worker = self.registry.for_card(model, self._meta(card_id).get(operations.APPROVED_EXECUTOR_KEY),
-                                        self.allowed, self.aliases)
+                                        self.allowed, self.aliases, card_id=card_id)
         if worker is None:
             self._park(card_id, "no_worker")
             return True
@@ -237,11 +239,15 @@ class Runner:
         entry = yolo.card_entry(state, card_id)
         model = self._model(state, card_id)
         builder_worker = self.registry.find((entry.get("builders") or ["?:"])[-1].split(":")[0])
-        candidates = self.registry.reviewers_for(builder_worker, model, self.allowed, self.aliases) \
-            if builder_worker else [w for w in self.registry.workers if w.name in self.allowed]
+        candidates = self.registry.reviewers_for(builder_worker, model, self.allowed, self.aliases, card_id=card_id) \
+            if builder_worker else [w for w in self.registry.workers if w.name in self.allowed and w.takes(card_id)]
         fixed = state.get("reviewer_model")
         if fixed:
-            candidates = workers.serving([w for w in self.registry.workers if w.name in self.allowed], fixed, self.aliases)
+            candidates = workers.serving([w for w in self.registry.workers if w.name in self.allowed and w.takes(card_id)],
+                                         fixed, self.aliases)
+        if not candidates:
+            self._park(card_id, "no_worker")
+            return True
         others = [w for w in candidates if builder_worker is None or w.name != builder_worker.name]
         if others:
             # Another model when there is one (the human's decision 1): if it's busy, the review
@@ -289,6 +295,10 @@ class Runner:
         finally:
             if job.scratch is not None:
                 job.scratch.cleanup()
+        if run.outcome is Outcome.UNAVAILABLE:
+            self._stop_session("worker_down")
+            print(f"stopped: {job.worker.name} isn't available ({run.detail})")
+            return
         if run.outcome is not Outcome.SUCCESS:
             return  # worker_finished already says so: that attempt is spent
         if not self._vault_untouched(job):
