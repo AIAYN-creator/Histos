@@ -34,59 +34,70 @@ LIVE: set = set()  # processes running right now, so a second Ctrl+C can kill th
 _LIVE_LOCK = threading.Lock()
 
 
-class CliAdapter:
-    def run(self, worker: Worker, prompt: str, cwd: Path) -> Run:
-        start = time.monotonic()
-        argv = list(worker.command)
-        exe = shutil.which(argv[0])
-        if exe is None:
-            return Run(Outcome.FAILED, detail=f"executable not found: {argv[0]}")
-        if os.name == "nt" and Path(exe).suffix.lower() in (".cmd", ".bat"):
-            bad = sorted({c for a in argv[1:] for c in a if c in CMD_METACHARACTERS})
-            if bad:
-                return Run(Outcome.FAILED, detail=(
-                    f"{Path(exe).name} runs through cmd.exe, and its arguments carry {' '.join(map(repr, bad))}: "
-                    "remove them from workers.json or point command at the real executable"))
-        argv[0] = exe
+def resolve(command) -> tuple[list[str], str]:
+    """(the argument list to start, "") or ([], why it can't be)."""
+    argv = list(command)
+    exe = shutil.which(argv[0])
+    if exe is None:
+        return [], f"executable not found: {argv[0]}"
+    if os.name == "nt" and Path(exe).suffix.lower() in (".cmd", ".bat"):
+        bad = sorted({c for a in argv[1:] for c in a if c in CMD_METACHARACTERS})
+        if bad:
+            return [], (f"{Path(exe).name} runs through cmd.exe, and its arguments carry {' '.join(map(repr, bad))}: "
+                        "remove them from its command or point it at the real executable")
+    return [exe, *argv[1:]], ""
 
-        env = dict(os.environ, HISTOS_YOLO="1")
-        kwargs: dict = {}
-        if os.name == "nt":
-            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        else:
-            kwargs["start_new_session"] = True
-        try:
-            proc = POPEN(argv, shell=False, cwd=cwd, env=env, stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
-        except OSError as e:
-            return Run(Outcome.FAILED, detail=f"can't start {argv[0]}: {e}")
 
-        data = prompt.encode("utf-8")
-        with _LIVE_LOCK:
-            LIVE.add(proc)
+def capture(argv: list[str], cwd: Path, env: dict, data: bytes, timeout: float, *,
+            merge: bool = False) -> tuple[int | None, bytes, bytes]:
+    """Runs it to the end: (exit code, stdout, stderr). Past `timeout` it's killed with its children
+    and the code is None. `merge`: stderr goes into stdout. OSError if it can't start."""
+    kwargs: dict = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kwargs["start_new_session"] = True
+    proc = POPEN(argv, shell=False, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                 stderr=subprocess.STDOUT if merge else subprocess.PIPE, **kwargs)
+    with _LIVE_LOCK:
+        LIVE.add(proc)
+    try:
         try:
-            out, err = proc.communicate(input=data, timeout=worker.timeout_sec)
+            out, err = proc.communicate(input=data, timeout=timeout)
+            return proc.returncode, out or b"", err or b""
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
             try:
                 out, err = proc.communicate(timeout=_AFTER_KILL_SECONDS)
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 out, err = b"", b""
-            text, _ = _decode(out)
-            _forget(proc)
-            return Run(Outcome.TIMEOUT, text, round(time.monotonic() - start, 3),
-                       f"ran past {worker.timeout_sec} s; killed with its children")
-
-        except BaseException:
-            _forget(proc)
+            return None, out or b"", err or b""
+        except KeyboardInterrupt:  # only when it runs in the main thread
+            _kill_tree(proc)
             raise
+    finally:
         _forget(proc)
+
+
+class CliAdapter:
+    def run(self, worker: Worker, prompt: str, cwd: Path) -> Run:
+        start = time.monotonic()
+        argv, problem = resolve(worker.command)
+        if problem:
+            return Run(Outcome.FAILED, detail=problem)
+        try:
+            code, out, err = capture(argv, cwd, dict(os.environ, HISTOS_YOLO="1"), prompt.encode("utf-8"),
+                                     worker.timeout_sec)
+        except OSError as e:
+            return Run(Outcome.FAILED, detail=f"can't start {argv[0]}: {e}")
         seconds = round(time.monotonic() - start, 3)
         text, cut = _decode(out)
+        if code is None:
+            return Run(Outcome.TIMEOUT, text, seconds, f"ran past {worker.timeout_sec} s; killed with its children")
         note = f"output cut at {MAX_OUTPUT_BYTES // (1024 * 1024)} MB" if cut else ""
-        if proc.returncode == 0:
+        if code == 0:
             return Run(Outcome.SUCCESS, text, seconds, note)
-        detail = f"exit code {proc.returncode}"
+        detail = f"exit code {code}"
         last = _last_line(err)
         if last:
             detail += f": {last}"
