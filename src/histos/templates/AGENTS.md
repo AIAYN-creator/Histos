@@ -91,4 +91,4 @@ histos guide propose PROJECT.md|ARCHITECTURE.md --file <draft>
 
 `histos <command> --help` for details.
 
-<!-- histos-template-version: 4.0.0 -->
+<!-- histos-template-version: 4.0.1 -->

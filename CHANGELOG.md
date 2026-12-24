@@ -2,6 +2,13 @@
 
 All notable changes to Histos. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each released version has its [GitHub Release](https://github.com/AIAYN-creator/Histos/releases) with the desktop app attached.
 
+## [4.0.1] - 2026-12-24
+
+### Fixed
+
+- **`histos yolo next` no longer ends a session while a card is under way.** Without `--run` nothing recorded which cards belonged to the session, so with one card in progress or waiting for review and the rest blocked, `next` answered `stop backlog_empty` and closed it for good. `histos assign` now records the card and its builder when a session identity takes it. A proposal left by an earlier session with the same identities is picked up too. Cards held by anyone else still aren't the session's.
+- **Attempts and rejections count without `--run`.** Three of either park the card, as documented; until now that only happened with `--run`. For the same reason `yolo resume` now hands cards in progress over to another builder.
+
 ## [4.0.0] - 2026-12-09
 
 Yolo mode: agents build *and* review the whole backlog, on a separate branch, until it's empty or a token budget runs out. A major version because it changes the trust model — for the first time someone other than the human approves, inside a session only the human can start. Outside a yolo session nothing changes: vaults from 3.5 need no migration.
