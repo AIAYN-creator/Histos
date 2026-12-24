@@ -432,7 +432,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             f"{tokens.format_token_count(tok.output_tokens)} out · "
             f"{tokens.format_token_count(tok.cache_write_tokens)} cache write · "
             f"{tokens.format_token_count(tok.cache_read_tokens)} cache read) · "
-            f"{tokens.format_cost(tok.cost_usd)}"
+            f"{tokens.format_cost(tok.cost_usd, tok.approximate)}"
+            + (f" API-equivalent ({tok.prices_from})" if tok.cost_usd is not None else "")
         )
     else:
         print("Tokens: no data")
@@ -470,7 +471,7 @@ def _routing_label(c: operations.CardSummary) -> str:
         parts += estimates.status_parts(c.estimate)
     if c.token_usage is not None and c.token_usage.status != tokens.STATUS_NO_TRANSCRIPTS:
         parts.append(f"{tokens.format_token_count(c.token_usage.total_tokens)} tok")
-        parts.append(tokens.format_cost(c.token_usage.cost_usd))
+        parts.append(tokens.format_cost(c.token_usage.cost_usd, c.token_usage.approximate))
     if c.approved_by and c.approved_by.startswith(operations.AGENT_PREFIX):
         parts.append(f"approved by {c.approved_by}")  # what yolo closed, for the human to look at
     return " · ".join(parts)

@@ -142,7 +142,8 @@ def render_markdown(
         lines += [
             f"- **Tokens:** {tok.total_tokens:,} total ({tok.input_tokens:,} input, {tok.output_tokens:,} output, "
             f"{tok.cache_write_tokens:,} cache write, {tok.cache_read_tokens:,} cache read)",
-            f"- **Token cost:** {tokens.format_cost(tok.cost_usd)}",
+            f"- **Token cost (API-equivalent):** {tokens.format_cost(tok.cost_usd, tok.approximate)}"
+            + (f" ({'approximate; ' if tok.approximate else ''}{tok.prices_from})" if tok.cost_usd is not None else ""),
         ]
     else:
         lines.append("- **Tokens & cost:** No local transcript data found.")
@@ -308,6 +309,8 @@ def render_markdown(
     lines += ["", "## 7. Tokens & Cost", ""]
     if tok is not None and tok.status != tokens.STATUS_NO_TRANSCRIPTS:
         lines += [
+            "What the tokens would cost through the API, not what a subscription charges. `~` marks an approximate figure.",
+            "",
             "| Card | Model | Input | Output | Cache Write | Cache Read | Total | Cost (USD) | Status |",
             "|---|---|---|---|---|---|---|---|---|",
         ]
@@ -315,7 +318,7 @@ def render_markdown(
             c = tok.cards[cid]
             if c.status == tokens.STATUS_NO_TRANSCRIPTS:
                 continue
-            cost_str = f"${c.cost_usd:.4f}" if c.cost_usd is not None else "partial (no pricing)"
+            cost_str = tokens.format_cost(c.cost_usd, c.approximate) if c.cost_usd is not None else "partial (no pricing)"
             model_str = c.model or "unknown"
             lines.append(
                 f"| {c.card} | {model_str} | {c.input_tokens:,} | {c.output_tokens:,} | "

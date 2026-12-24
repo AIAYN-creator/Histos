@@ -95,6 +95,7 @@ def test_sources_protocol_and_claude_code_parsing(tmp_path, monkeypatch):
         output_tokens=500,
         cache_creation_tokens=200,
         cache_read_tokens=300,
+        cache_split_known=False,  # the line doesn't say which cache it was
     )
     assert not hasattr(r, "content") and not hasattr(r, "text")
 
@@ -356,7 +357,7 @@ def test_status_and_report_integration_with_transcripts(tmp_path, monkeypatch, c
     assert run(monkeypatch, tmp_path, "report") == 0
     report_text = (tmp_path / "REPORT.md").read_text(encoding="utf-8")
     assert "**Tokens:** 120,000 total (100,000 input, 20,000 output, 0 cache write, 0 cache read)" in report_text
-    assert "**Token cost:** $0.6000" in report_text
+    assert "**Token cost (API-equivalent):** $0.6000" in report_text
     assert "## 7. Tokens & Cost" in report_text
     assert "| cod-1 | claude-sonnet-4-5 | 100,000 | 20,000 | 0 | 0 | 120,000 | $0.6000 | ok |" in report_text
 

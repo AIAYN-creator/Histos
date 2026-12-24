@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Protocol, runtime_checkable
 
-from . import config, events, history
+from . import config, events, history, prices
 from .errors import HistosError
 from .fsutil import long_path
 
@@ -37,8 +36,10 @@ class UsageRecord:
     session_id: str | None
     input_tokens: int
     output_tokens: int
-    cache_creation_tokens: int
+    cache_creation_tokens: int  # both kinds, 5 minutes and 1 hour
     cache_read_tokens: int
+    cache_creation_1h_tokens: int = 0  # the part of them kept for 1 hour, which costs more
+    cache_split_known: bool = True     # False: an old transcript that doesn't say the kind
 
 
 @dataclass(frozen=True)
@@ -52,14 +53,7 @@ class CardTokenUsage:
     model: str | None
     cost_usd: float | None
     status: str  # "ok" | "partial_pricing" | "no_transcripts"
-
-
-@dataclass(frozen=True)
-class ModelPricing:
-    input_per_1m: float
-    output_per_1m: float
-    cache_write_per_1m: float = 0.0
-    cache_read_per_1m: float = 0.0
+    approximate: bool = False  # part of the cost had to be assumed (prices.Book.cost)
 
 
 @dataclass(frozen=True)
@@ -74,32 +68,13 @@ class ProjectTokenSummary:
     status: str  # "ok" | "partial_pricing" | "no_transcripts"
     attributed_records: int
     total_records: int
+    approximate: bool = False
+    prices_from: str = ""  # which prices the cost comes from
 
 
 @runtime_checkable
 class TranscriptSource(Protocol):
     def read_records(self) -> list[UsageRecord]: ...
-
-
-# Built-in USD rates per 1M tokens. Config `token_pricing` overrides these.
-DEFAULT_PRICING: dict[str, ModelPricing] = {
-    "claude-opus-4-6": ModelPricing(5.0, 25.0, 6.25, 0.50),
-    "claude-opus-4-5": ModelPricing(5.0, 25.0, 6.25, 0.50),
-    "claude-opus-4-1": ModelPricing(15.0, 75.0, 18.75, 1.50),
-    "claude-opus-4": ModelPricing(15.0, 75.0, 18.75, 1.50),
-    "claude-sonnet-4-6": ModelPricing(3.0, 15.0, 3.75, 0.30),
-    "claude-sonnet-4-5": ModelPricing(3.0, 15.0, 3.75, 0.30),
-    "claude-sonnet-4": ModelPricing(3.0, 15.0, 3.75, 0.30),
-    "claude-3-7-sonnet": ModelPricing(3.0, 15.0, 3.75, 0.30),
-    "claude-3-5-sonnet": ModelPricing(3.0, 15.0, 3.75, 0.30),
-    "claude-haiku-4-5": ModelPricing(1.0, 5.0, 1.25, 0.10),
-    "claude-3-5-haiku": ModelPricing(0.80, 4.0, 1.00, 0.08),
-    "claude-3-haiku": ModelPricing(0.25, 1.25, 0.30, 0.03),
-}
-
-_DATE_SUFFIX_RE = re.compile(r"-(?:20\d{6}|latest)$")
-_BEDROCK_SUFFIX_RE = re.compile(r"-v\d+:\d+$")
-_PROVIDER_PREFIX_RE = re.compile(r"^(?:(?:us|eu|global)\.)?anthropic\.")
 
 
 def _total(record: UsageRecord) -> int:
@@ -138,6 +113,14 @@ def _extract_usage_counts(usage: dict) -> tuple[int, int, int, int] | None:
     if inp is None and out is None and cw is None and cr is None:
         return None
     return (inp or 0, out or 0, cw or 0, cr or 0)
+
+
+def _cache_split(usage: dict, written: int) -> tuple[int, bool]:
+    """(tokens written to the 1-hour cache, whether the transcript says so)."""
+    split = usage.get("cache_creation")
+    if not isinstance(split, dict):
+        return 0, written == 0
+    return min(written, _nonneg_int(split.get("ephemeral_1h_input_tokens")) or 0), True
 
 
 class ClaudeCodeSource:
@@ -218,6 +201,7 @@ class ClaudeCodeSource:
                         raw_sid = obj.get("sessionId")
                         session_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
                         inp, out, cw, cr = counts
+                        hour, known = _cache_split(usage, cw)
                         record = UsageRecord(
                             ts=ts,
                             provider="claude_code",
@@ -227,6 +211,8 @@ class ClaudeCodeSource:
                             output_tokens=out,
                             cache_creation_tokens=cw,
                             cache_read_tokens=cr,
+                            cache_creation_1h_tokens=hour,
+                            cache_split_known=known,
                         )
                         message_id = msg.get("id")
                         if not isinstance(message_id, str) or not message_id:
@@ -311,6 +297,7 @@ class GenericJsonlSource:
                         raw_sid = obj.get("session_id") if obj.get("session_id") is not None else obj.get("sessionId")
                         session_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
                         inp, out, cw, cr = counts
+                        hour, known = _cache_split(usage, cw)
                         records.append(
                             UsageRecord(
                                 ts=ts,
@@ -321,55 +308,13 @@ class GenericJsonlSource:
                                 output_tokens=out,
                                 cache_creation_tokens=cw,
                                 cache_read_tokens=cr,
+                                cache_creation_1h_tokens=hour,
+                                cache_split_known=known,
                             )
                         )
             except OSError:
                 continue
         return records
-
-
-def _build_pricing_table(overrides: dict[str, config.TokenPricingConfig] | None) -> dict[str, ModelPricing]:
-    table = dict(DEFAULT_PRICING)
-    if overrides:
-        for model_name, rate in overrides.items():
-            key = model_name.strip().lower()
-            if not key:
-                continue
-            table[key] = ModelPricing(
-                input_per_1m=float(rate.input_per_1m),
-                output_per_1m=float(rate.output_per_1m),
-                cache_write_per_1m=float(rate.cache_write_per_1m),
-                cache_read_per_1m=float(rate.cache_read_per_1m),
-            )
-    return table
-
-
-def lookup_pricing(model: str | None, table: dict[str, ModelPricing]) -> ModelPricing | None:
-    if not model:
-        return None
-    norm = model.strip().lower()
-    if not norm:
-        return None
-    if norm in table:
-        return table[norm]
-    stripped = _PROVIDER_PREFIX_RE.sub("", norm)
-    stripped = _BEDROCK_SUFFIX_RE.sub("", stripped)
-    if stripped in table:
-        return table[stripped]
-    no_date = _DATE_SUFFIX_RE.sub("", stripped)
-    return table.get(no_date)
-
-
-def record_cost_usd(record: UsageRecord, table: dict[str, ModelPricing]) -> float | None:
-    pricing = lookup_pricing(record.model, table)
-    if pricing is None:
-        return None
-    return (
-        record.input_tokens * pricing.input_per_1m
-        + record.output_tokens * pricing.output_per_1m
-        + record.cache_creation_tokens * pricing.cache_write_per_1m
-        + record.cache_read_tokens * pricing.cache_read_per_1m
-    ) / 1_000_000.0
 
 
 @dataclass(frozen=True)
@@ -522,7 +467,7 @@ def attribute_records(
     pricing_overrides: dict[str, config.TokenPricingConfig] | None = None,
 ) -> ProjectTokenSummary:
     """Attributes `records` to active working `windows` and computes per-card and project totals."""
-    table = _build_pricing_table(pricing_overrides)
+    book = prices.book(pricing_overrides)
     target_cards = sorted(set(card_ids)) if card_ids is not None else sorted({w.card for w in windows})
     target_set = set(target_cards)
 
@@ -550,7 +495,7 @@ def attribute_records(
     card_usages: dict[str, CardTokenUsage] = {}
     proj_in = proj_out = proj_cw = proj_cr = 0
     proj_cost = 0.0
-    proj_partial = False
+    proj_partial = proj_approx = False
 
     for cid in sorted(by_card):
         recs = by_card[cid]
@@ -576,17 +521,18 @@ def attribute_records(
 
         model_tokens: dict[str, int] = defaultdict(int)
         c_cost = 0.0
-        unknown_price = False
+        unknown_price = approximate = False
         for r in recs:
             if r.model:
                 model_tokens[r.model] += (
                     r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens
                 )
-            rcost = record_cost_usd(r, table)
-            if rcost is None:
+            cost = book.cost(r)
+            if cost is None:
                 unknown_price = True
             else:
-                c_cost += rcost
+                c_cost += cost.usd
+                approximate = approximate or cost.approximate
 
         dominant_model = (
             max(model_tokens.items(), key=lambda item: (item[1], item[0]))[0]
@@ -601,6 +547,7 @@ def attribute_records(
             card_cost = round(c_cost, 6)
             card_status = STATUS_OK
             proj_cost += c_cost
+            proj_approx = proj_approx or approximate
 
         card_usages[cid] = CardTokenUsage(
             card=cid,
@@ -612,6 +559,7 @@ def attribute_records(
             model=dominant_model,
             cost_usd=card_cost,
             status=card_status,
+            approximate=approximate and not unknown_price,
         )
         proj_in += c_in
         proj_out += c_out
@@ -640,6 +588,8 @@ def attribute_records(
         status=proj_status,
         attributed_records=attributed_records,
         total_records=len(records),
+        approximate=proj_approx and final_cost is not None,
+        prices_from=book.origin(),
     )
 
 
@@ -702,7 +652,7 @@ def format_token_count(count: int) -> str:
     return f"{count:,}"
 
 
-def format_cost(cost_usd: float | None) -> str:
+def format_cost(cost_usd: float | None, approximate: bool = False) -> str:
     if cost_usd is None:
         return "cost partial"
-    return f"${cost_usd:.4f}"
+    return f"{'~' if approximate else ''}${cost_usd:.4f}"
