@@ -12,6 +12,7 @@ It imports nothing from operations.py, so operations.py can import it.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 from datetime import datetime
 from dataclasses import dataclass, field
@@ -157,10 +158,30 @@ def record_builder(vault_root: Path, session: YoloSession | None, card_id: str, 
     --run the loop has already recorded the identity, so there's nothing to do."""
     if session is None or session.role_of(worker) not in ("builder", "orchestrator"):
         return
+    changed = note_claude_session(session.state, worker)
     builders = card_entry(session.state, card_id)["builders"]
     if worker not in builders:
         builders.append(worker)
+        changed = True
+    if changed:
         save(vault_root, session.state)
+
+
+CLAUDE_SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # Claude Code sets it for the commands it runs
+
+
+def note_claude_session(state: dict, identity: str | None) -> bool:
+    """Without --run: remembers the Claude Code session one of the yolo identities is working from,
+    so that the budget counts it even if it wasn't opened in the vault or the repository. True if
+    the state changed (the caller saves it)."""
+    sid = os.environ.get(CLAUDE_SESSION_ENV, "").strip()
+    if state.get("run") or not sid or not any(identity in ids for ids in state["roles"].values()):
+        return False
+    known = state.setdefault("claude_sessions", [])
+    if sid in known:
+        return False
+    known.append(sid)
+    return True
 
 
 def parked_ids(state: dict) -> set[str]:

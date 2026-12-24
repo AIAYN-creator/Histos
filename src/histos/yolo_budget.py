@@ -1,8 +1,9 @@
 """The token budget of a yolo session as a stop condition (dec-yolo-loop section 5).
 
 Usage is what tokens.py reads from every source since the session started -- every window, so
-the reviewer and the orchestrator count too -- plus the sources the workers declare. In a --run
-session Histos is the orchestrator, so Claude Code counts only where its workers ran. Unmetered
+the reviewer and the orchestrator count too -- plus the sources the workers declare. Of Claude
+Code, only this session's work counts: with --run, where its workers ran; without it, what ran in
+the vault or the repository, plus the sessions that took part from another folder. Unmetered
 workers spend no quota and don't count. With a USD-only budget, usage without a price stops the
 session: an unknown cost is never taken as zero.
 """
@@ -48,20 +49,29 @@ def run_project_filter(repo: Path):
     return lambda name: name == repo_name or name.startswith(scratch)
 
 
-def sources_for(vault_root: Path, cfg, worker_sources: Iterable[dict] = (), *, run_repo: Path | None = None) -> list:
-    """tokens.py's default sources plus what the workers declare, each read once. With `run_repo`
-    (a --run session) Claude Code transcripts count only where the workers ran."""
+def project_filter(vault_root: Path, repo: Path | None):
+    """For a session without --run: the transcripts of Claude Code sessions opened in the vault, in
+    the repository or in a folder inside them (a worktree next to one, `<repo>-...`, matches too).
+    Not their parent folder: that's where the human's own conversation tends to be."""
+    names = [_claude_project(Path(p).resolve()).casefold() for p in (vault_root, repo) if p is not None]
+    return lambda name: any(name.casefold() == n or name.casefold().startswith(n + "-") for n in names)
+
+
+def sources_for(vault_root: Path, cfg, worker_sources: Iterable[dict] = (), *, run_repo: Path | None = None,
+                repo: Path | None = None, sessions: Iterable[str] = ()) -> list:
+    """tokens.py's default sources plus what the workers declare, each read once. Claude Code
+    transcripts count only where the workers ran (`run_repo`, a --run session), or in the vault, in
+    `repo` and in the Claude Code `sessions` that took part (without --run). With neither, all."""
     found = list(tokens.default_sources(vault_root, cfg))
-    if run_repo is not None:
-        keep = run_project_filter(run_repo)
-        found = [tokens.ClaudeCodeSource(project_filter=keep) if isinstance(s, tokens.ClaudeCodeSource) else s
-                 for s in found]
+    keep = run_project_filter(run_repo) if run_repo is not None \
+        else project_filter(vault_root, repo) if repo is not None else None
+    found = [tokens.ClaudeCodeSource(project_filter=keep, sessions=sessions)
+             if isinstance(s, tokens.ClaudeCodeSource) else s for s in found]
     has_claude = any(isinstance(s, tokens.ClaudeCodeSource) for s in found)
     paths: list[str] = []
     for ts in worker_sources:
         if ts.get("kind") == "claude-code" and not has_claude:
-            found.append(tokens.ClaudeCodeSource(
-                project_filter=run_project_filter(run_repo) if run_repo is not None else None))
+            found.append(tokens.ClaudeCodeSource(project_filter=keep, sessions=sessions))
             has_claude = True
         elif ts.get("kind") == "generic-jsonl":
             paths += [p for p in ts.get("paths") or [] if p not in paths]

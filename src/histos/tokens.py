@@ -139,8 +139,11 @@ class ClaudeCodeSource:
     """Reads Claude Code JSONL transcripts from `~/.claude/projects/**/*.jsonl` or `HISTOS_CLAUDE_DIR`."""
 
     def __init__(self, claude_dir: Path | None = None,
-                 project_filter: Callable[[str], bool] | None = None) -> None:
+                 project_filter: Callable[[str], bool] | None = None,
+                 sessions: Iterable[str] = ()) -> None:
         self._claude_dir = claude_dir
+        # Session ids read whatever their folder, on top of what project_filter keeps.
+        self._sessions = frozenset(sessions)
         # Keeps only some project folders (Claude Code names each after its session's cwd): a yolo
         # --run session counts its workers' folders, not every Claude Code session on the machine.
         self._project_filter = project_filter
@@ -165,8 +168,13 @@ class ClaudeCodeSource:
         files = sorted(target.rglob("*.jsonl"))
         if self._project_filter is None:
             return files
-        return [p for p in files if len(p.relative_to(target).parts) > 1
-                and self._project_filter(p.relative_to(target).parts[0])]
+        kept = []
+        for p in files:  # <project>/<session>.jsonl, and <project>/<session>/subagents/*.jsonl
+            parts = p.relative_to(target).parts
+            if len(parts) > 1 and (self._project_filter(parts[0])
+                                   or parts[1].removesuffix(".jsonl") in self._sessions):
+                kept.append(p)
+        return kept
 
     def read_records(self) -> list[UsageRecord]:
         records: list[UsageRecord] = []

@@ -172,3 +172,49 @@ def test_session_times_compare_as_times_not_text():
     assert not events.at_or_after("2026-12-09T17:59:59.000Z", since)
     log = [{"event": "output_rejected", "card": "x", "ts": "2026-12-09T18:30:00.000Z", "data": {"role": "builder"}}]
     assert contract.attempts_used(log, "x", since=since) == 1
+
+
+def usage_line(session, n):
+    import json
+    return json.dumps({"timestamp": "2026-12-09T10:05:00+01:00", "sessionId": session,
+                       "message": {"model": "claude-haiku-5-5", "usage": {"input_tokens": n, "output_tokens": 0}}}) + "\n"
+
+
+def test_without_run_only_the_projects_sessions_count(vault, tmp_path_factory, monkeypatch):
+    """Without --run the budget used to count every Claude Code session on the machine."""
+    from histos import yolo_ops
+    outside = tmp_path_factory.mktemp("outside")  # tmp_path is the vault itself
+    claude = outside / "claude" / "projects"
+    repo = outside / "project" / "repo"
+    repo.mkdir(parents=True)
+    name = yolo_budget._claude_project
+    for folder, session, n in (
+        (name(vault.resolve()), "in-vault", 1),
+        (name(repo.resolve()), "in-repo", 10),
+        (name(repo.resolve() / "src"), "in-a-subfolder", 100),
+        (name(repo.parent.resolve()), "supervising", 1000),   # the human's own conversation
+        ("C--Users-me-another-project", "other", 10000),
+        ("C--Users-me-somewhere", "orchestrating", 100000),   # took part from another folder
+    ):
+        (claude / folder).mkdir(parents=True)
+        (claude / folder / f"{session}.jsonl").write_text(usage_line(session, n), encoding="utf-8")
+    subagents = claude / "C--Users-me-somewhere" / "orchestrating" / "subagents"
+    subagents.mkdir(parents=True)
+    (subagents / "agent-1.jsonl").write_text(usage_line("orchestrating", 1000000), encoding="utf-8")
+    monkeypatch.setenv("HISTOS_CLAUDE_DIR", str(outside / "claude"))
+    monkeypatch.delenv("HISTOS_TOKEN_LOGS", raising=False)
+
+    s = state(repo=str(repo), run=False)
+    assert yolo_budget.measure(vault, T0, yolo_ops.budget_sources(vault, s)).tokens == 111
+    s["claude_sessions"] = ["orchestrating"]
+    assert yolo_budget.measure(vault, T0, yolo_ops.budget_sources(vault, s)).tokens == 1100111
+
+
+def test_the_sessions_that_take_part_are_noted(monkeypatch):
+    s = state(run=False)
+    assert not yolo.note_claude_session(s, "b1")  # not inside Claude Code
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "abc")
+    assert not yolo.note_claude_session(s, "stranger") and not yolo.note_claude_session(s, None)
+    assert yolo.note_claude_session(s, "b1") and not yolo.note_claude_session(s, "o1")
+    assert s["claude_sessions"] == ["abc"] and yolo.validate_state(s) == []
+    assert not yolo.note_claude_session(state(run=True), "b1")

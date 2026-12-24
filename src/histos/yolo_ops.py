@@ -43,9 +43,14 @@ def cli(vault_root: Path, *argv: str) -> CliResult:
 
 
 def budget_sources(vault_root: Path, state: dict) -> list:
-    """What a session's budget is measured from: with --run, only where its workers ran."""
-    run_repo = Path(state["repo"]) if state.get("run") and state.get("repo") else None
-    return yolo_budget.sources_for(vault_root, config.load(vault_root), worker_sources(state), run_repo=run_repo)
+    """What a session's budget is measured from: with --run, only where its workers ran; without
+    it, the vault, the repository and whoever took part in the session."""
+    repo = Path(state["repo"]) if state.get("repo") else None
+    cfg = config.load(vault_root)
+    if state.get("run") and repo is not None:
+        return yolo_budget.sources_for(vault_root, cfg, worker_sources(state), run_repo=repo)
+    return yolo_budget.sources_for(vault_root, cfg, worker_sources(state), repo=repo,
+                                   sessions=state.get("claude_sessions") or ())
 
 
 def worker_sources(state: dict) -> list[dict]:
@@ -119,6 +124,7 @@ def step(vault_root: Path, *, as_identity: str | None = None, busy: frozenset[st
         state = read_state(vault_root)
         if state.get("status") == yolo.STATUS_RUNNING:
             data = canvas.load(vault_root)
+            yolo.note_claude_session(state, as_identity)
             for card_id, reason in to_park(vault_root, state, data):
                 if card_id not in busy:
                     park(vault_root, state, card_id, reason, data)
