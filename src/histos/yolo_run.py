@@ -127,7 +127,7 @@ class Runner:
         finally:
             self.pool.shutdown(wait=interrupted < 2, cancel_futures=True)
         state = yolo.load(self.vault)
-        print(f"yolo session {'ended' if state is None else state.status}")
+        print(f"yolo session {'ended' if state is None else state.status} -- 'histos yolo status' for the summary")
         return 0
 
     def _stop_session(self, reason: str) -> None:

@@ -50,7 +50,7 @@ histos yolo next --as b1                                # (v4.0, yolo without --
                                                         # you: build <card>, review <card>, wait or stop <reason>
 histos yolo park cap1 --as b1 --reason "..."            # (builder) sets your card aside for the human, e.g. it
                                                         # needs PROJECT.md or a protected file
-histos yolo status                                      # the session: cards, budget, branch, what's running
+histos yolo status                                      # the session: cards, budget, branch, what's running; once it's over, the last one's summary
 ```
 
 ## The human's commands
