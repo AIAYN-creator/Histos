@@ -282,3 +282,22 @@ def test_a_busy_reviewer_of_another_model_is_waited_for(env, monkeypatch):
     go(monkeypatch, vault, repo, fake)
     assert set(colors(vault).values()) == {canvas.APPROVED}
     assert {w for kind, _, w in fake.calls if kind == "review"} == {"gemini"}
+
+
+def test_yolo_status_names_the_branch_to_merge(env, monkeypatch, capsys):
+    vault, repo, _ = env
+    run(monkeypatch, vault, "link", "cod-b", "--depends-on", "cod-a", "--authorized")
+    git(repo, "switch", "-q", "-c", "yolo")
+    git(repo, "switch", "-q", "-c", "yolo-cards/cod-a")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "work")
+    git(repo, "switch", "-q", "yolo")
+    data = canvas.load(vault)
+    canvas.find_card(data, "cod-a")["color"] = canvas.APPROVED
+    canvas.find_card(data, "cod-b")["color"] = canvas.BACKLOG
+    canvas.save(vault, data)
+    monkeypatch.setattr(yolo_run.Runner, "run", lambda self: 0)
+    assert run(monkeypatch, vault, "yolo", "start", "--run", "--repo", str(repo), "--budget-tokens", "1000") == 0
+    capsys.readouterr()
+    run(monkeypatch, vault, "yolo", "status")
+    assert "held: cod-b waits for you to merge yolo-cards/cod-a into yolo" in capsys.readouterr().out
+    assert str(yolo_ops.decide(vault, yolo.load(vault).state)) == "build dec-c"

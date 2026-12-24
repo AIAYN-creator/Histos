@@ -5,14 +5,16 @@ stop <reason>. `histos yolo next --as ID` prints it (a session without --run); `
 walks it. Same state, same answer -- --run is just a loop over it.
 
 `to_park` says which cards have to leave the session first: 3 attempts spent, 3 rejections by a
-reviewer, or a proposal that got no valid review in 3 tries (it stays a proposal, for the human). Both are counted from events.jsonl, so they hold in both modes.
+reviewer, or a proposal that got no valid review in 3 tries (it stays a proposal, for the human).
+Both are counted from events.jsonl, so they hold in both modes.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import canvas, contract, critical, events, frontmatter, operations, private, yolo, yolo_budget
+from . import canvas, contract, critical, events, frontmatter, gitops, operations, private, yolo, yolo_budget
+from .errors import HistosError
 from .hostqueue import uses_repo
 
 BUILD, REVIEW, WAIT, STOP = "build", "review", "wait", "stop"
@@ -126,6 +128,7 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
                 holder = _worker_of(vault_root, canvas.find_card(data, card_id))
                 if as_identity is None or holder == as_identity:
                     return Action(BUILD, card_id)
+        parked |= set(waiting_merge(data, state))
         owner = state.get("repo_card")
         for card_id in order:
             if color.get(card_id) != canvas.BACKLOG or card_id in busy or card_id in parked:
@@ -146,11 +149,32 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     return Action(STOP, reason=yolo.BACKLOG_EMPTY if done else yolo.WAITING_FOR_HUMAN)
 
 
+def waiting_merge(data: dict, state: dict) -> dict[str, str]:
+    """With --run: the Backlog cards that depend on a code card approved by the human, whose branch
+    isn't in the yolo branch yet, and that branch. Built now, they would miss its code. It asks git,
+    not the session's record, so it also holds for a branch a previous session left."""
+    if not state.get("run") or not state.get("repo"):
+        return {}
+    color = {c["id"]: c["color"] for c in canvas.cards(data)}
+    needs = {cid: [d for e in canvas.incoming_edges(data, cid)
+                   if uses_repo(d := e["fromNode"]) and color.get(d) == canvas.APPROVED]
+             for cid, c in color.items() if c == canvas.BACKLOG}
+    if not any(needs.values()):
+        return {}
+    unmerged = gitops.unmerged_cards(Path(state["repo"]), state["branch"])
+    return {cid: gitops.card_branch(state["branch"], missing[0])
+            for cid, deps in needs.items() if (missing := [d for d in deps if d in unmerged])}
+
+
 def left(data: dict, state: dict) -> list[dict]:
     """The cards not approved yet and what each one waits for, parked ones first: they're usually
     what holds the rest."""
     parked = {p["card"]: p["reason"] for p in state.get("parked") or []}
     by_id = {c["id"]: c for c in canvas.cards(data)}
+    try:
+        merges = waiting_merge(data, state)
+    except (HistosError, OSError):
+        merges = {}  # a session can always stop, even if its repository is gone
     out = []
     for card_id, card in by_id.items():
         if card["color"] == canvas.APPROVED:
@@ -161,6 +185,8 @@ def left(data: dict, state: dict) -> list[dict]:
             needs = [e["fromNode"] for e in canvas.incoming_edges(data, card_id)
                      if by_id.get(e["fromNode"], card)["color"] != canvas.APPROVED]
             why = "blocked by " + ", ".join(needs)
+        elif card_id in merges:
+            why = f"waits for you to merge {merges[card_id]} into {state['branch']}"
         else:
             why = operations.STATE_NAMES[card["color"]].lower()
         out.append({"card": card_id, "why": why})

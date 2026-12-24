@@ -119,6 +119,13 @@ def diff(repo: Path, session_branch: str, card_id: str) -> str:
     return _git(repo, "diff", f"{session_branch}...{card_branch(session_branch, card_id)}").stdout
 
 
+def unmerged_cards(repo: Path, session_branch: str) -> set[str]:
+    """The cards whose branch has work the yolo branch doesn't have yet (read only)."""
+    prefix = session_branch + CARD_SUFFIX
+    out = _git(repo, "branch", "--list", prefix + "*", "--no-merged", session_branch, "--format=%(refname:short)").stdout
+    return {line.strip()[len(prefix):] for line in out.splitlines() if line.strip()}
+
+
 def return_to_session(repo: Path, session_branch: str) -> None:
     """Back on the yolo branch (a parked card gives up the working tree; its branch stays)."""
     if session_branch in PROTECTED:
