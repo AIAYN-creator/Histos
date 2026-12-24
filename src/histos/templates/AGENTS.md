@@ -51,7 +51,7 @@ Every `done_when` must be checkable. No tiers in the plan. After a rejection, `p
 1. `histos status`. **Never estimate time yourself**: status shows estimates from the human's history; "no data" is the answer.
 2. `histos assign <id> --worker <you>` (`parent`, or `sub-<id>` for a subagent) only when you start it; if you won't work it now after all, `histos unassign <id>`.
 3. `histos classify <id>` right before working: tier `fast`, `exec` or `reasoning`.
-4. Propose the model with its reason and `histos model <id> --proposed "<model>"`. Claude Code: fast → Haiku 5.5 · exec → Sonnet 5.5 · reasoning → Opus 5.5.
+4. Propose the model with its reason and `histos model <id> --proposed "<model>"`. Of the models you can use: fast → the smallest current one · exec → the mid one · reasoning → the strongest. Give its exact name and version.
 5. After the human's yes: `histos model <id> --approved "<model>" --authorized`, even on an already approved card.
 6. `histos context <id>`: card, dependencies (implied ones too), sources, guidance files, and feedback from a rejection (address it).
 7. Optional dry run: `histos eval <id> --file <draft>`.
@@ -91,4 +91,4 @@ histos guide propose PROJECT.md|ARCHITECTURE.md --file <draft>
 
 `histos <command> --help` for details.
 
-<!-- histos-template-version: 4.0.2 -->
+<!-- histos-template-revision: 1 -->

@@ -10,11 +10,15 @@ import json
 import re
 import tempfile
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 
-from . import __version__, canvas, checks, config, evals, events, frontmatter, operations, pauses, validation
+from . import canvas, checks, config, evals, events, frontmatter, operations, pauses, validation
 
-_TEMPLATE_VERSION_RE = re.compile(r"<!--\s*histos-template-version:\s*([^\s>]+)\s*-->")
+# The template's revision goes up only when its text changes, so a new Histos with the same rules
+# doesn't ask anyone to copy the file again. Up to 4.0.2 the stamp was the version of Histos.
+_TEMPLATE_REVISION_RE = re.compile(r"<!--\s*histos-template-revision:\s*(\d+)\s*-->")
+_COPY_TEMPLATE = "copy the current src/histos/templates/AGENTS.md into this vault"
 
 
 @dataclass(frozen=True)
@@ -66,26 +70,25 @@ def _check_v3_config(vault_root: Path) -> Finding:
     return Finding("v3_config", "ok", "v3 config and evals are present")
 
 
+def _revision(text: str) -> int | None:
+    match = _TEMPLATE_REVISION_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
 def _check_agents_md(vault_root: Path) -> Finding:
     path = vault_root / "AGENTS.md"
     if not path.exists():
         return Finding("agents_md", "fail", "AGENTS.md is missing", "histos init (or copy src/histos/templates/AGENTS.md)")
     text = path.read_text(encoding="utf-8", errors="replace")
-    match = _TEMPLATE_VERSION_RE.search(text)
-    if match is None:
-        return Finding(
-            "agents_md", "warn",
-            f"AGENTS.md has no version stamp (installed: v{__version__})",
-            "copy the current src/histos/templates/AGENTS.md into this vault",
-        )
-    found = match.group(1)
-    if found != __version__:
-        return Finding(
-            "agents_md", "warn",
-            f"AGENTS.md is v{found}, installed Histos is v{__version__}",
-            "copy the current src/histos/templates/AGENTS.md into this vault",
-        )
-    return Finding("agents_md", "ok", f"AGENTS.md matches installed v{__version__}")
+    installed = _revision(resources.files("histos").joinpath("templates", "AGENTS.md").read_text(encoding="utf-8"))
+    found = _revision(text)
+    if found is None:
+        return Finding("agents_md", "warn", f"AGENTS.md has no revision stamp (current rules: revision {installed})",
+                       _COPY_TEMPLATE)
+    if found < installed:
+        return Finding("agents_md", "warn", f"AGENTS.md is revision {found}, the current rules are revision {installed}",
+                       _COPY_TEMPLATE)
+    return Finding("agents_md", "ok", f"AGENTS.md has the current rules (revision {found})")
 
 
 def _check_legend(data: dict) -> Finding:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from conftest import run
 
-from histos import __version__, canvas, doctor, events, frontmatter
+from histos import canvas, doctor, events, frontmatter
 
 
 def _by_check(result: doctor.DoctorResult) -> dict[str, doctor.Finding]:
@@ -63,10 +63,12 @@ def test_doctor_missing_v3_config_and_agents_variants(initialized_vault, monkeyp
     agents_path.write_text("# Old rules without stamp\n", encoding="utf-8")
     assert _by_check(doctor.diagnose(initialized_vault))["agents_md"].status == "warn"
 
-    agents_path.write_text(f"# Rules\n<!-- histos-template-version: 0.0.1 -->\n", encoding="utf-8")
+    agents_path.write_text("# Rules\n<!-- histos-template-version: 4.0.2 -->\n", encoding="utf-8")
+    assert _by_check(doctor.diagnose(initialized_vault))["agents_md"].status == "warn"  # the old stamp
+
+    agents_path.write_text("# Rules\n<!-- histos-template-revision: 0 -->\n", encoding="utf-8")
     finding = _by_check(doctor.diagnose(initialized_vault))["agents_md"]
-    assert finding.status == "warn"
-    assert "0.0.1" in finding.message and __version__ in finding.message
+    assert finding.status == "warn" and "revision 0" in finding.message
 
     agents_path.unlink()
     assert _by_check(doctor.diagnose(initialized_vault))["agents_md"].status == "fail"
@@ -124,3 +126,12 @@ def test_doctor_histos_home_and_pause_checks(initialized_vault, tmp_path, monkey
     unwritable = _by_check(doctor.diagnose(initialized_vault))["histos_home"]
     assert unwritable.status == "warn"
     assert "HISTOS_HOME" in (unwritable.fix or "")
+
+
+def test_a_new_histos_with_the_same_rules_doesnt_ask_to_copy_agents_md(initialized_vault, monkeypatch):
+    import histos
+    monkeypatch.setattr(histos, "__version__", "99.0.0")
+    assert _by_check(doctor.diagnose(initialized_vault))["agents_md"].status == "ok"
+    agents_path = initialized_vault / "AGENTS.md"  # adapted by the human, with the current stamp
+    agents_path.write_text("# My own rules\n" + agents_path.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _by_check(doctor.diagnose(initialized_vault))["agents_md"].status == "ok"

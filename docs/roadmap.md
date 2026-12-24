@@ -100,7 +100,7 @@ Yolo mode: unattended work from backlog to a branch ready to merge. A major vers
 ### v3.2.2 ([CHANGELOG](../CHANGELOG.md#322---2026-11-25))
 
 - **`histos doctor [--json]`:** read-only health check covering 11 vault and `$HISTOS_HOME` checks (`vault_valid`, `v3_config`, `agents_md`, `legend`, `unclassified_cards`, `content_untouched`, `in_progress_model`, `done_when_missing`, `project_brief`, `histos_home`, `pause_active`) with exact repair commands.
-- **`AGENTS.md` version stamp:** template carries `<!-- histos-template-version: ... -->` so `doctor` detects stale vault instructions.
+- **`AGENTS.md` stamp:** the template carries `<!-- histos-template-revision: N -->`, raised only when its text changes, so `doctor` detects stale vault instructions (until 4.0.2 it was the version of Histos).
 - **Antigravity workflow documented:** parent wrapper + sibling code repo layout and native `AGENTS.md` discovery verified and added to the docs.
 
 ### v3.2.1 ([CHANGELOG](../CHANGELOG.md#321---2026-11-20))
