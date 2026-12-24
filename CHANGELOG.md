@@ -18,6 +18,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **Workers of type `openai-http`**: `yolo start --run` can use a model served on this machine (llama-server and the like). Only on `127.0.0.1`, one request at a time. If its server is down the session stops with `worker_down` and the card loses no attempt.
 - **A local model can change code**: it writes SEARCH/REPLACE blocks and Histos applies them, all or none, only in the files `oracle.writable` allows. A power cut halfway is undone on resume.
 - **A builder is told why its previous attempt was refused.**
+- **Your tests decide, with `oracle.command`**: in `yolo start --run`, a code card is only proposed if they pass, and a worker that changes files outside `oracle.writable` loses the attempt. Without `oracle` in the config, nothing changes.
 - **`card_types`** in `workers.json`: which cards a worker takes. A local model gets only `cod-` unless you say otherwise.
 
 ### Changed

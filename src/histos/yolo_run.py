@@ -11,15 +11,17 @@ from __future__ import annotations
 import tempfile
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, http_adapter, lock,
-               edit_blocks, operations, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
+               edit_blocks, operations, oracle, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
 from .hostqueue import Slots, submit, uses_repo
 from .yolo_next import BUILD, REVIEW, STOP, WAIT
+
+ORACLE = "oracle"  # a job's third kind: the tests of a build, before it's proposed
 
 BUILDER_RULES = """You are a builder in a Histos yolo session. Histos runs this session, not you.
 - Work only on card {card}. {where}
@@ -53,6 +55,8 @@ class Job:
     model: str | None
     snapshot: gitops.Snapshot | None = None
     scratch: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
+    draft: contract.Draft | None = field(default=None, repr=False)  # ORACLE: what will be proposed
+    tested: dict = field(default_factory=dict, repr=False)          # ORACLE: the content it runs on
 
 
 class Runner:
@@ -197,6 +201,10 @@ class Runner:
             self._park(card_id, "no_worker")
             return True
         repo_card = uses_repo(card_id)
+        if repo_card and state.get("repo_card") != card_id and not gitops.is_clean(Path(state["repo"])):
+            # Somebody else's: they would end up in this card's commit.
+            self._dirty_tree(f"{state['repo']} has uncommitted changes that aren't from '{card_id}'")
+            return True
         lease = self.slots.try_acquire(worker, repo_card)
         if lease is None:
             return False
@@ -304,6 +312,9 @@ class Runner:
 
     # --- results (main thread) ---
     def _finish(self, job: Job, future: Future) -> None:
+        if job.kind == ORACLE:
+            self._after_oracle(job, future)
+            return
         try:
             run = future.result()
         except Exception as e:  # noqa: BLE001 -- a bug on our side: record it as a failed run
@@ -333,7 +344,7 @@ class Runner:
         if result.passed:
             return True
         with lock.vault_lock(self.vault, "yolo run: vault touched", actor="agent"):
-            events.emit("output_rejected", card=job.card, role="builder" if job.kind == BUILD else "reviewer",
+            events.emit("output_rejected", card=job.card, role="reviewer" if job.kind == REVIEW else "builder",
                         identity=job.identity, reason="touched_vault")
         self._stop_session("human")  # content/ changed behind histos: the human has to look
         print(f"stopped: {job.identity} changed content/ ({result.detail})")
@@ -343,11 +354,19 @@ class Runner:
     def _writable(state: dict) -> list[str]:
         return (state.get("oracle") or {}).get("writable") or []
 
+    @staticmethod
+    def _edits(job: Job) -> bool:
+        """Its worker has no tools: its changes come in the answer, and Histos can undo them."""
+        return job.snapshot is not None and job.worker.type == workers.HTTP
+
+    def _refuse(self, job: Job, error: contract.ContractError, output: str | None = None) -> None:
+        contract.reject_output(self.vault, job.card, "builder", job.identity, error, output)
+        contract.write_notice(self.vault, job.card, str(error))
+
     def _after_build(self, job: Job, run: Run) -> None:
         state = self._state()
         repo = Path(state["repo"])
-        trailers = gitops.trailers_for(job.model or job.worker.name, job.card)
-        edits = job.snapshot is not None and job.worker.type == workers.HTTP  # its changes come in the answer
+        edits, writable = self._edits(job), self._writable(state)
         if edits and not gitops.is_clean(repo):
             self._dirty_tree(f"{repo} has changes that aren't from this session")
             return
@@ -355,15 +374,66 @@ class Runner:
             if edits:
                 answer = yolo_edits.read(run.output)
                 draft = contract.parse_builder(answer.summary)
-                files = yolo_edits.apply(self.vault, repo, job.card, answer.blocks, self._writable(state),
-                                         job.snapshot, trailers)
+                files = yolo_edits.apply(self.vault, repo, job.card, answer.blocks, writable,
+                                         job.snapshot, self._trailers(job))
                 draft = contract.Draft(yolo_edits.with_files(draft.text, files))
             else:
                 draft = contract.parse_builder(run.output)
+                if job.snapshot is not None and writable:
+                    outside = [p for p in gitops.changed_paths(repo) if not edit_blocks.is_writable(p, writable)]
+                    if outside:
+                        raise contract.ContractError("not_writable", (
+                            f"these files can't be changed here: {', '.join(outside)}. Leave them as they were. "
+                            f"What can: {', '.join(writable)}"))
         except contract.ContractError as e:
-            contract.reject_output(self.vault, job.card, "builder", job.identity, e, run.output)
-            contract.write_notice(self.vault, job.card, str(e))
+            self._refuse(job, e, run.output)
             return
+        settings = state.get("oracle") or {}
+        if job.snapshot is None or not settings.get("command"):
+            self._propose(job, draft)
+            return
+        # The tests can take many minutes: in a worker thread, without the vault lock.
+        waiting = replace(job, kind=ORACLE, draft=draft, scratch=None, tested=oracle.fingerprint(repo))
+        self.running[self.pool.submit(oracle.run_and_record, self.vault, job.card, job.identity, settings["command"],
+                                      settings["timeout_sec"], repo)] = waiting
+
+    def _after_oracle(self, job: Job, future: Future) -> None:
+        repo = Path(self._state()["repo"])
+        try:
+            result = future.result()
+        except HistosError as e:  # it couldn't even be recorded: no attempt spent
+            result = oracle.Result(oracle.FAILED, 0.0, detail=str(e))
+        if not self._vault_untouched(job):
+            return
+        if not result.passed:
+            contract.write_notice(self.vault, job.card, result.explain())
+            if self._edits(job):
+                self._undo_edits(job.card, repo)
+            return
+        try:
+            gitops.check_worker_untouched(repo, job.snapshot)
+            now = oracle.fingerprint(repo)
+            changed = sorted(p for p in {*job.tested, *now} if job.tested.get(p) != now.get(p))
+            problem = f"these files changed while the tests ran: {', '.join(changed)}" if changed else ""
+        except gitops.WorkerTouchedGit as e:
+            problem = str(e)
+        if problem:
+            self._refuse(job, contract.ContractError("changed_in_tests", problem))
+            if self._edits(job):
+                self._undo_edits(job.card, repo)
+            return
+        try:
+            self._propose(job, job.draft)
+        except gitops.BranchGuardError as e:
+            self._stop_session("branch_guard")
+            print(f"stopped: {e}")
+
+    @staticmethod
+    def _trailers(job: Job) -> list[str]:
+        return gitops.trailers_for(job.model or job.worker.name, job.card)
+
+    def _propose(self, job: Job, draft: contract.Draft) -> None:
+        repo, edits = Path(self._state()["repo"]), self._edits(job)
         path = contract.write_draft(self.vault, job.card, draft)
         result = yolo_ops.cli(self.vault, "propose", job.card, "--file", str(path))
         if result.code != 0:  # the evals refused it: proposal_refused counts the attempt
@@ -373,7 +443,7 @@ class Runner:
             return
         contract.clear_notice(self.vault, job.card)
         if job.snapshot is not None:
-            gitops.commit_card_work(repo, job.snapshot, job.card, trailers)
+            gitops.commit_card_work(repo, job.snapshot, job.card, self._trailers(job))
         if edits:
             edit_blocks.discard(yolo_edits.journal(self.vault, job.card))
 

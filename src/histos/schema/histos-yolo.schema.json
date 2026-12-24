@@ -92,7 +92,11 @@
     "oracle": {
       "type": "object",
       "description": "The vault's `oracle` settings when the session started.",
-      "properties": { "writable": { "type": "array", "items": { "type": "string" } } }
+      "properties": {
+        "command": { "type": "array", "items": { "type": "string" } },
+        "timeout_sec": { "type": "integer", "minimum": 1 },
+        "writable": { "type": "array", "items": { "type": "string" } }
+      }
     },
     "push_pending": {
       "type": "boolean",

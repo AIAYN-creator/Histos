@@ -149,6 +149,11 @@ def return_to_session(repo: Path, session_branch: str) -> None:
     _git(repo, "switch", session_branch)
 
 
+def switch_back(repo: Path, branch: str) -> None:
+    """To the branch the human was on, when a session doesn't get to start."""
+    _git(repo, "switch", branch)
+
+
 def check_worker_untouched(repo: Path, snapshot: Snapshot) -> None:
     """After the worker: same branch, same HEAD. Anything else means it ran git; nothing is undone,
     the runner counts it as a failed attempt and leaves the branch for the human."""
