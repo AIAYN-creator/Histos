@@ -100,6 +100,8 @@ def write_draft(vault_root: Path, card_id: str, draft: Draft) -> Path:
 
 
 REJECTED_DIR = Path(events.LOG_DIR) / "yolo" / "rejected"
+NOTICES_DIR = Path(events.LOG_DIR) / "yolo" / "notices"
+MAX_NOTICE_CHARS = 4000
 
 
 def rejected_path(vault_root: Path, card_id: str, role: str) -> Path:
@@ -117,6 +119,28 @@ def reject_output(vault_root: Path, card_id: str, role: str, identity: str, erro
             path.parent.mkdir(parents=True, exist_ok=True)
             write_text_atomic(path, f"# {identity}: {error}\n\n{output}")
         events.emit("output_rejected", card=card_id, role=role, identity=identity, reason=error.reason)
+
+
+def _notice_path(vault_root: Path, card_id: str) -> Path:
+    return vault_root / NOTICES_DIR / f"{card_id}.txt"
+
+
+def write_notice(vault_root: Path, card_id: str, text: str) -> None:
+    """What the card's next builder has to know about the attempt that just failed."""
+    path = _notice_path(vault_root, card_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(path, text[:MAX_NOTICE_CHARS])
+
+
+def read_notice(vault_root: Path, card_id: str) -> str:
+    try:
+        return _notice_path(vault_root, card_id).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
+def clear_notice(vault_root: Path, card_id: str) -> None:
+    _notice_path(vault_root, card_id).unlink(missing_ok=True)
 
 
 def attempts_used(log: Iterable[dict], card_id: str, role: str = "builder", since: str | None = None) -> int:

@@ -85,6 +85,11 @@ class ExecutorsConfig:
 
 
 @dataclass
+class OracleConfig:
+    writable: list[str] = field(default_factory=list)  # what a worker without tools may change
+
+
+@dataclass
 class Config:
     tiers: dict[str, Tier]
     evals: EvalsConfig
@@ -95,6 +100,7 @@ class Config:
     token_logs: list[str] = None  # type: ignore[assignment]
     model_aliases: dict[str, str] = field(default_factory=dict)
     executors: ExecutorsConfig = None  # type: ignore[assignment]
+    oracle: OracleConfig | None = None
 
     def __post_init__(self) -> None:
         if self.critical_path is None:
@@ -258,6 +264,7 @@ def _build(raw: dict) -> Config:
         token_logs=token_logs,
         model_aliases=model_aliases,
         executors=executors,
+        oracle=OracleConfig(writable=list(raw["oracle"]["writable"])) if raw.get("oracle") else None,
     )
 
 

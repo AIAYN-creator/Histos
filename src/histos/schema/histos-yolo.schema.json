@@ -52,6 +52,7 @@
         "waiting_for_human",
         "branch_guard",
         "worker_down",
+        "dirty_tree",
         "no_token_source"
       ]
     },
@@ -87,6 +88,11 @@
     },
     "base_commit": {
       "type": "string"
+    },
+    "oracle": {
+      "type": "object",
+      "description": "The vault's `oracle` settings when the session started.",
+      "properties": { "writable": { "type": "array", "items": { "type": "string" } } }
     },
     "push_pending": {
       "type": "boolean",

@@ -1,5 +1,6 @@
 """The openai-http worker (cod-http-adapter), against a fake server on this machine."""
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,11 +10,15 @@ import pytest
 from conftest import run
 from test_yolo_run import colors, env, git  # noqa: F401 -- env is a fixture
 
-from histos import canvas, contract, events, execution, frontmatter, http_adapter, workers, yolo, yolo_summary
+from histos import canvas, contract, events, execution, frontmatter, gitops, http_adapter, workers, yolo, yolo_summary
 from histos.errors import HistosError
 from histos.execution import Outcome
 
 PROPOSAL = "## Output\n# A\n\nThe proposal for this card, with enough words to pass the evals.\n"
+
+
+def block(path, search, replace):
+    return f"\nFILE: {path}\n<<<<<<< SEARCH\n{search}=======\n{replace}>>>>>>> REPLACE\n"
 
 
 def answer(text=PROPOSAL, finish="stop", **more):
@@ -200,7 +205,7 @@ def session(monkeypatch, env, server, card_types, model="Qwen Coder"):  # noqa: 
     workers.path().write_text(json.dumps({"version": 1, "workers": entries}), encoding="utf-8")
     cfg = vault / "histos.config.yaml"
     text = cfg.read_text(encoding="utf-8").replace("name: claude", "name: local").replace("name: gemini", "name: critic")
-    cfg.write_text(text, encoding="utf-8")
+    cfg.write_text(text + 'oracle:\n  writable: ["src/**"]\n', encoding="utf-8")
     run(monkeypatch, vault, "add-card", "doc-d", "--title", "D")
     for card in ("cod-a", "cod-b", "dec-c", "doc-d"):
         path = vault / "content" / f"{card}.md"
@@ -213,7 +218,10 @@ def session(monkeypatch, env, server, card_types, model="Qwen Coder"):  # noqa: 
 
 def builds_and_reviews(body):
     prompt = body["messages"][0]["content"]
-    return 200, answer("## Output\nverdict: approve" if prompt.startswith("You are the reviewer") else PROPOSAL)
+    if prompt.startswith("You are the reviewer"):
+        return 200, answer("## Output\nverdict: approve")
+    card = re.search(r"card (\S+?)\.", prompt).group(1)
+    return 200, answer(PROPOSAL + (block(f"src/{card}.py", "", f"card = '{card}'\n") if card.startswith("cod-") else ""))
 
 
 def test_a_session_with_local_models(env, server, monkeypatch, capsys):  # noqa: F811
@@ -229,6 +237,97 @@ def test_a_session_with_local_models(env, server, monkeypatch, capsys):  # noqa:
     finished = next(e for e in log if e["event"] == "worker_finished")["data"]
     assert finished["outcome"] == "success" and finished["tokens"] == {"input": 120, "output": 30}
     assert run(monkeypatch, vault, "validate") == 0
+    assert git(repo, "show", "yolo:src/cod-a.py") == "card = 'cod-a'"
+    assert "**Files changed:** `src/cod-a.py`" in (vault / "content" / "cod-a.md").read_text(encoding="utf-8")
+
+
+def test_a_block_that_does_not_fit_is_explained_to_the_next_attempt(env, server, monkeypatch, capsys):  # noqa: F811
+    vault, repo, _ = env
+    prompts = []
+
+    def reply(body):
+        prompt = body["messages"][0]["content"]
+        if "card cod-a." not in prompt or prompt.startswith("You are the reviewer"):
+            return builds_and_reviews(body)
+        prompts.append(prompt)
+        good = block("src/a.py", "", "a = 1\n")
+        return 200, answer(PROPOSAL + good + (block("src/a.py", "a = 2\n", "a = 3\n") if len(prompts) == 1 else ""))
+    server.script = [reply]
+    assert session(monkeypatch, env, server, ["cod"]) == 0
+    assert colors(vault)["cod-a"] == canvas.APPROVED and len(prompts) == 2
+    assert "previous attempt" not in prompts[0] and "src/**" in prompts[0]
+    assert "block 2 (src/a.py)" in prompts[1] and "line 1: a = 1" in prompts[1]
+    rejected = [e for e in events.read(vault) if e["event"] == "output_rejected"]
+    assert [e["data"]["reason"] for e in rejected] == ["bad_blocks"] and git(repo, "show", "yolo:src/a.py") == "a = 1"
+    assert git(repo, "status", "--porcelain") == "" and contract.read_notice(vault, "cod-a") == ""
+
+
+def test_without_writable_it_does_not_start(env, server, monkeypatch, capsys):  # noqa: F811
+    vault, repo, _ = env
+    session(monkeypatch, env, server, ["cod"])
+    run(monkeypatch, vault, "yolo", "stop", "--finish")
+    cfg = vault / "histos.config.yaml"
+    cfg.write_text(cfg.read_text(encoding="utf-8").split("oracle:")[0], encoding="utf-8")
+    capsys.readouterr()
+    assert run(monkeypatch, vault, "yolo", "start", "--run", "--repo", str(repo)) == 1
+    assert "oracle.writable" in capsys.readouterr().err
+
+
+def cut_off(env, server, monkeypatch, where):  # noqa: F811
+    """A session whose process dies at `where` (module, function) of the first code card."""
+    vault, repo, _ = env
+    server.script = [builds_and_reviews]
+
+    class PowerCut(BaseException):
+        pass
+
+    def die(*args, **kwargs):
+        raise PowerCut
+    with monkeypatch.context() as m:
+        m.setattr(*where, die)
+        with pytest.raises(PowerCut):
+            session(monkeypatch, env, server, ["cod"])
+    assert git(repo, "status", "--porcelain")
+    return vault, repo
+
+
+def test_a_cut_before_proposing_is_undone_on_resume(env, server, monkeypatch, capsys):  # noqa: F811
+    vault, repo = cut_off(env, server, monkeypatch, (contract, "write_draft"))
+    capsys.readouterr()
+    assert run(monkeypatch, vault, "yolo", "resume") == 0
+    assert "its changes were undone" in capsys.readouterr().out
+    assert colors(vault)["cod-a"] == colors(vault)["cod-b"] == canvas.APPROVED
+
+
+def test_a_cut_between_the_proposal_and_its_commit_is_finished_on_resume(env, server, monkeypatch, capsys):  # noqa: F811
+    vault, repo = cut_off(env, server, monkeypatch, (gitops, "commit_card_work"))
+    before = len(server.asked)
+    capsys.readouterr()
+    assert run(monkeypatch, vault, "yolo", "resume") == 0
+    assert "committed now" in capsys.readouterr().out
+    assert "You are the reviewer" in server.asked[before][1]["messages"][0]["content"]  # nothing is built again
+    assert git(repo, "show", "yolo:src/cod-a.py") == "card = 'cod-a'"
+
+
+def test_a_file_changed_after_the_cut_is_never_overwritten(env, server, monkeypatch, capsys):  # noqa: F811
+    vault, repo = cut_off(env, server, monkeypatch, (contract, "write_draft"))
+    mine = next((repo / "src").glob("*.py"))
+    mine.write_text("mine\n", encoding="utf-8")
+    assert run(monkeypatch, vault, "yolo", "resume") == 1
+    assert "changed by someone else" in capsys.readouterr().err and mine.read_text(encoding="utf-8") == "mine\n"
+
+
+def test_changes_that_are_not_histos_stop_the_session(env, server, monkeypatch, capsys):  # noqa: F811
+    vault, repo, _ = env
+
+    def reply(body):
+        (repo / "human.txt").write_text("notes", encoding="utf-8")
+        return builds_and_reviews(body)
+    server.script = [reply]
+    assert session(monkeypatch, env, server, ["cod"]) == 0
+    assert yolo.load(vault).state["stop_reason"] == "dirty_tree" and (repo / "human.txt").exists()
+    assert contract.attempts_used(events.read(vault), "cod-a") == 0
+    assert not (repo / "src").exists()
 
 
 def test_a_server_down_stops_the_session_without_spending_attempts(env, server, monkeypatch, capsys):  # noqa: F811
