@@ -353,6 +353,10 @@ Without `--run`, open your agent first and have it run `histos yolo wait-start` 
 - **Ctrl+C** once: running workers finish, then it stops. Twice: they're killed, child processes included. `histos yolo stop` stops it from another terminal; `--finish` closes it for good.
 - `histos yolo resume` (a terminal again) picks up a stopped or cut session, after a dead battery too. It never throws away uncommitted work: if a card branch has some, it stops and leaves the decision to you. Raise the budget with `--budget-tokens`.
 
+### On a server
+
+If yolo runs on a server, `sync: {git: true}` in the vault's `histos.config.yaml` commits and pushes the vault after each step. [`canvas-schema.md`](canvas-schema.md) has the details.
+
 ### 5. Before you merge
 
 - **The decision cards** (`dec-`) an agent approved: `histos yolo status` lists them apart. Read them first: they shape everything after.

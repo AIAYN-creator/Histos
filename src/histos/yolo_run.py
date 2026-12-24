@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import (canvas, checks, cli_adapter, config, context_pack, contract, events, execution, frontmatter, gitops, http_adapter, lock,
-               edit_blocks, operations, oracle, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
+               edit_blocks, operations, oracle, vault_sync, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
 from .hostqueue import Slots, submit, uses_repo
@@ -82,6 +82,7 @@ class Runner:
         self.running: dict[Future, Job] = {}
         self.poll = poll
         self.stopping = False
+        self.sync: vault_sync.Syncer | None = None
 
     # --- state helpers (main thread, under the vault lock) ---
     def _state(self) -> dict:
@@ -121,7 +122,18 @@ class Runner:
         if lock.is_held(held):
             raise HistosError("another terminal is running this yolo session")
         with lock.file_lock(held, "yolo --run"):
-            return self._loop()
+            self.sync = vault_sync.Syncer(self.vault) if vault_sync.enabled(self.vault) else None
+            self._sync("session started")
+            try:
+                return self._loop()
+            finally:
+                if self.sync is not None:
+                    self.sync.close("yolo: session over")
+
+    def _sync(self, step: str) -> None:
+        """Commits and pushes the vault, if it's kept in git. Never while holding its lock."""
+        if self.sync is not None:
+            self.sync.step(f"yolo: {step}")
 
     def _loop(self) -> int:
         interrupted = 0
@@ -160,7 +172,9 @@ class Runner:
         """One turn. False when the loop is over."""
         done = [f for f in self.running if f.done()]
         for f in done:
-            self._finish(self.running.pop(f), f)
+            job = self.running.pop(f)
+            self._finish(job, f)
+            self._sync(f"{job.card}, {job.kind} finished")
         if self.stopping or yolo.active_session(self.vault) is None:
             if self.running:
                 wait(list(self.running), return_when=FIRST_COMPLETED)
@@ -181,6 +195,7 @@ class Runner:
             start = self._start_build if action.kind == BUILD else self._start_review
             if start(action.card):
                 launched = True
+                self._sync(f"{action.card}, {action.kind} started")
             else:
                 deferred.add(action.card)
             if yolo.active_session(self.vault) is None:

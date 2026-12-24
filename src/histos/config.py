@@ -103,6 +103,7 @@ class Config:
     model_aliases: dict[str, str] = field(default_factory=dict)
     executors: ExecutorsConfig = None  # type: ignore[assignment]
     oracle: OracleConfig | None = None
+    sync_git: bool = False  # commit and push the vault after each step of yolo --run
 
     def __post_init__(self) -> None:
         if self.critical_path is None:
@@ -267,6 +268,7 @@ def _build(raw: dict) -> Config:
         model_aliases=model_aliases,
         executors=executors,
         oracle=OracleConfig(**raw["oracle"]) if raw.get("oracle") else None,
+        sync_git=bool((raw.get("sync") or {}).get("git")),
     )
 
 

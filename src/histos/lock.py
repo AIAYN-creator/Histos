@@ -67,7 +67,7 @@ def vault_lock(vault_root: Path, command: str, actor: str = "agent") -> Iterator
     `actor` is who runs the command: 'agent', or 'human' for the human's commands. If the command
     changed the canvas, the critical path is repainted before the lock is released (critical.py)."""
     with file_lock(lock_path(vault_root), command):
-        from . import undo  # imported late: undo uses @locked from this module
+        from . import undo, vault_sync  # imported late: undo uses @locked from this module
 
         before = _canvas_bytes(vault_root)
         with undo.session(vault_root, command):
@@ -77,6 +77,7 @@ def vault_lock(vault_root: Path, command: str, actor: str = "agent") -> Iterator
                 from . import critical  # imported late: critical reaches the command layer
 
                 critical.refresh_quietly(vault_root)
+        vault_sync.refresh_manifest(vault_root)
 
 
 def _canvas_bytes(vault_root: Path) -> bytes | None:

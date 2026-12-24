@@ -42,6 +42,13 @@
       "type": "array",
       "items": { "type": "string", "pattern": "^[A-Za-z0-9_*?\\[\\]!-]+$" }
     },
+    "sync": {
+      "description": "Keeping the vault in its own git repository.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git"],
+      "properties": { "git": { "type": "boolean", "description": "Commit and push the vault after each step of a yolo --run session." } }
+    },
     "oracle": {
       "description": "What a yolo --run session may do to the repository on its own.",
       "type": "object",

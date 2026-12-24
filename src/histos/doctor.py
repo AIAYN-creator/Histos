@@ -293,6 +293,24 @@ def _check_workers(vault_root: Path) -> Finding:
     return Finding("workers", "ok", f"workers: {summary}")
 
 
+def _check_sync(vault_root: Path) -> list[Finding]:
+    """Only for a vault that is kept in its own git repository."""
+    from . import vault_sync
+    try:
+        if not vault_sync.enabled(vault_root):
+            return []
+    except canvas.HistosError:
+        return []  # vault_valid already says the config is wrong
+    problem = vault_sync.problem(vault_root) or vault_sync.pending_text(vault_root)
+    if problem:
+        return [Finding("sync", "warn", problem, "git status, in the vault's folder")]
+    missing = vault_sync.missing_ignores(vault_root)
+    if missing:
+        return [Finding("sync", "warn", f"the vault's .gitignore lacks {', '.join(missing)}",
+                        "yolo start --run offers to add them")]
+    return [Finding("sync", "ok", "the vault is kept in its own git repository")]
+
+
 def _check_pause() -> Finding:
     paused = pauses.current()
     if paused is not None:
@@ -348,6 +366,7 @@ def diagnose(vault_root: Path) -> DoctorResult:
     findings.append(_check_content_untouched(vault_root, data))
     findings.append(_check_in_progress_model(cards_meta))
     findings.append(_check_done_when(cards_meta))
+    findings += _check_sync(vault_root)
     findings.append(_check_parked_notes(cards_meta))
     findings.append(_check_agent_approvals(vault_root, cards_meta))
     findings.append(_check_project_brief(vault_root, data))

@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, operations, pauses, plans, private, tokens, undo, validation, yolo
+from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, operations, pauses, plans, private, tokens, undo, validation, vault_sync, yolo
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -411,6 +411,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         size = f"{len(path.cards)} card{'s' if len(path.cards) != 1 else ''}"
         how = f"{size}, no estimates yet" if path.by_count else f"{estimates.format_hours(path.hours)} · {size}"
         print(f"Critical path ({how}): {' -> '.join(path.cards)}")
+    unsent = vault_sync.pending_text(vault_root)
+    if unsent:
+        print(f"Sync: {unsent}")
     paused = pauses.current()
     if paused:
         since = paused.start.astimezone().strftime("%Y-%m-%d %H:%M")
