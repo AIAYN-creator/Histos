@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, http_adapter, lock,
-               operations, workers, yolo, yolo_budget, yolo_ops)
+               edit_blocks, operations, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
 from .hostqueue import Slots, submit, uses_repo
@@ -109,6 +109,14 @@ class Runner:
 
     # --- the loop ---
     def run(self) -> int:
+        held = self.vault / yolo_edits.RUN_LOCK
+        held.parent.mkdir(parents=True, exist_ok=True)
+        if lock.is_held(held):
+            raise HistosError("another terminal is running this yolo session")
+        with lock.file_lock(held, "yolo --run"):
+            return self._loop()
+
+    def _loop(self) -> int:
         interrupted = 0
         try:
             while True:
@@ -216,6 +224,8 @@ class Runner:
                     branch=gitops.card_branch(st["branch"], card_id)))
                 cwd = repo
                 where = f"You are in its repository, {repo}, on the card's own branch. Write files there."
+                if worker.type == workers.HTTP:
+                    where = "Its repository is on the card's own branch."
             else:
                 job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
                 cwd = Path(job.scratch.name)
@@ -227,7 +237,13 @@ class Runner:
             print(f"stopped: {e}")
             return True
         context = yolo_ops.cli(self.vault, "context", card_id, "--for-subagent").out
-        prompt = BUILDER_RULES.format(card=card_id, where=where) + "\n" + context
+        prompt = BUILDER_RULES.format(card=card_id, where=where)
+        if repo_card and worker.type == workers.HTTP:
+            prompt += yolo_edits.FORMAT_RULES.format(writable=", ".join(self._writable(state)))
+        prompt += "\n" + context
+        notice = contract.read_notice(self.vault, card_id)
+        if notice:
+            prompt += f"\n# Your previous attempt was refused\n\n{notice}\n"
         future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "builder",
                         worker.using(model, self.aliases), prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
         self.running[future] = job
@@ -323,19 +339,56 @@ class Runner:
         print(f"stopped: {job.identity} changed content/ ({result.detail})")
         return False
 
+    @staticmethod
+    def _writable(state: dict) -> list[str]:
+        return (state.get("oracle") or {}).get("writable") or []
+
     def _after_build(self, job: Job, run: Run) -> None:
+        state = self._state()
+        repo = Path(state["repo"])
+        trailers = gitops.trailers_for(job.model or job.worker.name, job.card)
+        edits = job.snapshot is not None and job.worker.type == workers.HTTP  # its changes come in the answer
+        if edits and not gitops.is_clean(repo):
+            self._dirty_tree(f"{repo} has changes that aren't from this session")
+            return
         try:
-            draft = contract.parse_builder(run.output)
+            if edits:
+                answer = yolo_edits.read(run.output)
+                draft = contract.parse_builder(answer.summary)
+                files = yolo_edits.apply(self.vault, repo, job.card, answer.blocks, self._writable(state),
+                                         job.snapshot, trailers)
+                draft = contract.Draft(yolo_edits.with_files(draft.text, files))
+            else:
+                draft = contract.parse_builder(run.output)
         except contract.ContractError as e:
             contract.reject_output(self.vault, job.card, "builder", job.identity, e, run.output)
+            contract.write_notice(self.vault, job.card, str(e))
             return
         path = contract.write_draft(self.vault, job.card, draft)
-        if yolo_ops.cli(self.vault, "propose", job.card, "--file", str(path)).code != 0:
-            return  # the evals refused it: proposal_refused counts the attempt
+        result = yolo_ops.cli(self.vault, "propose", job.card, "--file", str(path))
+        if result.code != 0:  # the evals refused it: proposal_refused counts the attempt
+            contract.write_notice(self.vault, job.card, result.err.strip() or result.out.strip())
+            if edits:
+                self._undo_edits(job.card, repo)
+            return
+        contract.clear_notice(self.vault, job.card)
         if job.snapshot is not None:
-            state = self._state()
-            trailers = gitops.trailers_for(job.model or job.worker.name, job.card)
-            gitops.commit_card_work(Path(state["repo"]), job.snapshot, job.card, trailers)
+            gitops.commit_card_work(repo, job.snapshot, job.card, trailers)
+        if edits:
+            edit_blocks.discard(yolo_edits.journal(self.vault, job.card))
+
+    def _undo_edits(self, card_id: str, repo: Path) -> None:
+        try:
+            edit_blocks.restore(yolo_edits.journal(self.vault, card_id))
+        except edit_blocks.ChangedSince as e:
+            self._dirty_tree(str(e))
+            return
+        if not gitops.is_clean(repo):
+            self._dirty_tree(f"{repo} has changes that aren't from this session")
+
+    def _dirty_tree(self, why: str) -> None:
+        self._stop_session("dirty_tree")
+        print(f"stopped: {why}")
 
     def _after_review(self, job: Job, run: Run) -> None:
         try:

@@ -13,8 +13,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, pauses, workers
-from .. import yolo, yolo_budget, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
+from .. import yolo, yolo_budget, yolo_edits, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
+from ..hostqueue import REPO_TYPES
 from ._shared import _vault_root, typed_confirmation
 
 TIERS = ("fast", "exec", "reasoning")
@@ -75,6 +76,25 @@ def _check_reviewer_model(vault_root: Path, model: str) -> None:
                           "and either use {model} in its command or declare a single model")
 
 
+def _recover_edits(vault_root: Path) -> None:
+    if lock.is_held(vault_root / yolo_edits.RUN_LOCK):
+        raise HistosError("another terminal is running this yolo session")
+    with lock.vault_lock(vault_root, "yolo recover", actor="human"):
+        for line in yolo_edits.recover(vault_root):
+            print(line)
+
+
+def _oracle(vault_root: Path, args) -> dict | None:
+    """The session keeps its own copy: changing the config halfway has no effect on it."""
+    cfg = config.load(vault_root)
+    if args.run and not (cfg and cfg.oracle):
+        for w in _allowed_workers(vault_root):
+            if w.type == workers.HTTP and any(w.takes(f"{prefix}-x") for prefix in REPO_TYPES):
+                raise HistosError(f"--run: '{w.name}' has no tools and changes files through Histos, which needs to know "
+                                  "which ones: add oracle.writable to histos.config.yaml, like [\"src/**\"]")
+    return {"writable": cfg.oracle.writable} if cfg and cfg.oracle else None
+
+
 def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = False) -> dict:
     """Every check of a start, and what it needs. A scheduled one runs it twice: when the human
     confirms and when the time comes."""
@@ -105,9 +125,12 @@ def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = Fals
         if not yolo_budget.sources_for(vault_root, config.load(vault_root)):
             raise HistosError("no token source to measure the budget with (no_token_source)")
         roles = {"orchestrator": args.orchestrator, "builder": args.builder, "reviewer": args.reviewer}
+    oracle = _oracle(vault_root, args)
+    _recover_edits(vault_root)
     gitops.assert_clean(repo)
     base = gitops.head(repo)
-    return {"repo": repo, "base": base, "models": models, "budget": budget, "roles": roles, "until": until}
+    return {"repo": repo, "base": base, "models": models, "budget": budget, "roles": roles, "until": until,
+            "oracle": oracle}
 
 
 def _open(vault_root: Path, args, plan: dict, humans: tuple[str, ...], record: dict | None = None) -> dict:
@@ -121,6 +144,8 @@ def _open(vault_root: Path, args, plan: dict, humans: tuple[str, ...], record: d
         human_only.KEY: list(dict.fromkeys([*humans, *human_only.patterns(vault_root)])),
     }
     fixed = {k: v for k, v in (("reviewer_model", args.reviewer_model), ("until", plan["until"])) if v}
+    if plan["oracle"]:
+        state["oracle"] = plan["oracle"]
     state.update(fixed)
     gitops.ensure_session_branch(plan["repo"], args.branch, plan["base"])
     with lock.vault_lock(vault_root, "yolo start", actor="human"):
@@ -389,6 +414,7 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
     try:
         state = yolo_ops.read_state(vault_root)
         repo = Path(state["repo"])
+        _recover_edits(vault_root)
         if not gitops.is_clean(repo):
             raise HistosError(f"{repo} has uncommitted changes on '{gitops.current_branch(repo)}' -- "
                               "nothing was discarded: look at them, commit or stash, then resume")
