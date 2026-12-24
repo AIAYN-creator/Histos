@@ -150,6 +150,19 @@ def card_entry(state: dict, card_id: str) -> dict:
         card_id, {"builders": [], "attempts": 0, "rejections": 0, "branch": None, "commit": None})
 
 
+def record_builder(vault_root: Path, session: YoloSession | None, card_id: str, worker: str | None) -> None:
+    """Called by assign (the caller holds the vault lock): a card taken by one of the session's
+    builders, or by its orchestrator, is the session's from now on. Without --run nothing else
+    says so: `yolo next` would take a card under way for none at all and end the session. With
+    --run the loop has already recorded the identity, so there's nothing to do."""
+    if session is None or session.role_of(worker) not in ("builder", "orchestrator"):
+        return
+    builders = card_entry(session.state, card_id)["builders"]
+    if worker not in builders:
+        builders.append(worker)
+        save(vault_root, session.state)
+
+
 def parked_ids(state: dict) -> set[str]:
     return {p["card"] for p in state.get("parked") or []}
 

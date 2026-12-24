@@ -1,4 +1,5 @@
 """yolo start/stop/status/next/park/resume without --run (cod-yolo-runner, part 3)."""
+import json
 import subprocess
 
 import pytest
@@ -94,10 +95,6 @@ def test_next_walks_build_then_review(vault, monkeypatch, repo, capsys, tmp_path
     card = action.split()[1]
 
     run(monkeypatch, vault, "assign", card, "--worker", "b1")
-    with lock.vault_lock(vault, "t", actor="agent"):
-        s = yolo.load(vault).state
-        yolo.card_entry(s, card)["builders"].append("b1")
-        yolo.save(vault, s)
     draft = tmp_path / "d.md"
     draft.write_text("# Draft\n\nA proposal with enough words here.\n", encoding="utf-8")
     assert run(monkeypatch, vault, "propose", card, "--file", str(draft)) == 0
@@ -124,7 +121,6 @@ def test_resume_hands_cards_over_and_retries_the_push(vault, monkeypatch, repo):
     run(monkeypatch, vault, "assign", "dec-b", "--worker", "b1")
     with lock.vault_lock(vault, "t", actor="human"):
         s = yolo.load(vault).state
-        yolo.card_entry(s, "dec-b")["builders"].append("b1")
         s["push_pending"] = True
         yolo.save(vault, s)
     run(monkeypatch, vault, "yolo", "stop")
@@ -153,3 +149,91 @@ def test_resume_needs_a_terminal(vault, monkeypatch, repo):
     monkeypatch.setattr(yolo_cmd, "CONFIRM", yolo_cmd._confirm)
     assert run(monkeypatch, vault, "yolo", "resume") == 1
     assert yolo.load(vault).state["status"] == "stopped"
+
+
+# --- A session without --run whose only available card is under way (4.0.1) ---
+
+@pytest.fixture
+def chain(initialized_vault, monkeypatch, repo, capsys):
+    """cod-a, and cod-b blocked by it: while cod-a is under way there is no Backlog at all."""
+    monkeypatch.setattr(yolo_cmd, "CONFIRM", lambda v: True)
+    run(monkeypatch, initialized_vault, "add-card", "cod-a", "--title", "A")
+    run(monkeypatch, initialized_vault, "add-card", "cod-b", "--title", "B", "--depends-on", "cod-a", "--authorized")
+    assert start(monkeypatch, initialized_vault, repo) == 0
+    capsys.readouterr()
+    return initialized_vault
+
+
+def ask(monkeypatch, vault, capsys, identity):
+    capsys.readouterr()
+    assert run(monkeypatch, vault, "yolo", "next", "--as", identity) == 0
+    return capsys.readouterr().out.strip()
+
+
+def propose(monkeypatch, vault, tmp_path, card):
+    draft = tmp_path / "d.md"
+    draft.write_text("# Draft\n\nA proposal with enough words here.\n", encoding="utf-8")
+    assert run(monkeypatch, vault, "propose", card, "--file", str(draft)) == 0
+
+
+def test_next_never_ends_the_session_with_a_card_under_way(chain, monkeypatch, capsys, tmp_path):
+    assert ask(monkeypatch, chain, capsys, "o1") == "build cod-a"
+    run(monkeypatch, chain, "assign", "cod-a", "--worker", "b1")
+    assert yolo.load(chain).state["cards"]["cod-a"]["builders"] == ["b1"]
+    assert ask(monkeypatch, chain, capsys, "b1") == "build cod-a"
+    for identity in ("o1", "b2", "r1"):
+        assert ask(monkeypatch, chain, capsys, identity) == "wait"
+
+    propose(monkeypatch, chain, tmp_path, "cod-a")
+    for identity in ("b1", "b2"):
+        assert ask(monkeypatch, chain, capsys, identity) == "wait"
+    assert ask(monkeypatch, chain, capsys, "o1") == "review cod-a"
+    assert ask(monkeypatch, chain, capsys, "r1") == "review cod-a"
+
+    assert run(monkeypatch, chain, "yolo", "review", "cod-a", "--reviewer", "r1", "--approve") == 0
+    assert ask(monkeypatch, chain, capsys, "o1") == "build cod-b"
+    assert yolo.load(chain).running
+
+
+def test_a_new_session_picks_up_a_proposal_its_builder_left(chain, monkeypatch, repo, capsys, tmp_path):
+    run(monkeypatch, chain, "assign", "cod-a", "--worker", "b1")
+    propose(monkeypatch, chain, tmp_path, "cod-a")
+    run(monkeypatch, chain, "yolo", "stop", "--finish")
+    assert start(monkeypatch, chain, repo) == 0
+    assert yolo.load(chain).state["cards"] == {}
+    assert ask(monkeypatch, chain, capsys, "b1") == "wait"
+    assert ask(monkeypatch, chain, capsys, "r1") == "review cod-a"
+
+
+def test_a_card_the_orchestrator_built_is_not_offered_to_it_for_review(chain, monkeypatch, capsys, tmp_path):
+    run(monkeypatch, chain, "assign", "cod-a", "--worker", "o1")
+    propose(monkeypatch, chain, tmp_path, "cod-a")
+    assert ask(monkeypatch, chain, capsys, "o1") == "wait"
+    assert ask(monkeypatch, chain, capsys, "r1") == "review cod-a"
+
+
+def test_someone_elses_card_is_not_the_sessions(chain, monkeypatch, capsys, tmp_path):
+    """A proposal waiting for the human isn't handed to an agent reviewer, nor keeps yolo open."""
+    run(monkeypatch, chain, "assign", "cod-a", "--worker", "parent")
+    propose(monkeypatch, chain, tmp_path, "cod-a")
+    assert yolo.load(chain).state["cards"] == {}
+    assert ask(monkeypatch, chain, capsys, "r1") == "stop backlog_empty"
+
+
+def test_three_rejections_park_the_card(chain, monkeypatch, capsys, tmp_path):
+    for n in range(3):
+        assert ask(monkeypatch, chain, capsys, "o1") == "build cod-a"
+        run(monkeypatch, chain, "assign", "cod-a", "--worker", "b1")
+        propose(monkeypatch, chain, tmp_path, "cod-a")
+        assert run(monkeypatch, chain, "yolo", "review", "cod-a", "--reviewer", "r1", "--reject",
+                   "--feedback", f"no {n}") == 0
+    assert ask(monkeypatch, chain, capsys, "o1") == "stop backlog_empty"  # parked, and cod-b waits for it
+    archived = json.loads(next((chain / ".histos").glob("yolo-*.json")).read_text(encoding="utf-8"))
+    assert [(p["card"], p["reason"]) for p in archived["parked"]] == [("cod-a", "rejections")]
+
+
+def test_assign_with_a_broken_yolo_state_changes_nothing(chain, monkeypatch, capsys):
+    yolo.state_path(chain).write_text("{", encoding="utf-8")
+    assert run(monkeypatch, chain, "assign", "cod-a", "--worker", "b1") == 1
+    assert "yolo state" in capsys.readouterr().err
+    assert canvas.find_card(canvas.load(chain), "cod-a")["color"] == canvas.BACKLOG
