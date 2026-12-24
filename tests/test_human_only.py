@@ -83,6 +83,17 @@ def test_an_unreadable_setting_covers_every_card(vault):  # noqa: F811
     assert config.validate(vault)
 
 
+def test_status_and_diff_show_the_mark(vault, monkeypatch, tmp_path, capsys):  # noqa: F811
+    setting(vault, 'human_only: ["dec-*"]')
+    propose(monkeypatch, vault, tmp_path, "dec-b")
+    capsys.readouterr()
+    run(monkeypatch, vault, "status")
+    marked = [line for line in capsys.readouterr().out.splitlines() if "(human only)" in line]
+    assert len(marked) == 1 and "dec-b" in marked[0]
+    run(monkeypatch, vault, "diff", "dec-b")
+    assert "dec-b (human only)" in capsys.readouterr().out
+
+
 def test_without_run_its_dependents_go_on_once_approved(vault, repo, monkeypatch, tmp_path, capsys):  # noqa: F811
     setting(vault, 'human_only: ["cod-*"]')
     run(monkeypatch, vault, "add-card", "dec-z", "--title", "z")  # keeps the session open meanwhile
