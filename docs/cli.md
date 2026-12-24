@@ -63,6 +63,8 @@ histos init [--add-config]                              # new vault (canvas, con
                                                         # config, evals, agent instructions) -- or bring an
                                                         # existing one to v3
 histos approve cap1                                     # applies the proposal to the real .md -> Approved
+histos done lab1 [--note "..."] [--hours 2.5]            # closes a task you did yourself (assigned with --by human):
+                                                        # no document; asks you to type the card's name
 histos reject cap1 [--feedback "..."]                   # discards the proposal -> Backlog, feedback in status_note
 histos retry cap1                                       # 3 more attempts after the evals failed 3 times
 histos accept-edit cap1 [cap2...]                       # accepts your own hand edits to a card's .md

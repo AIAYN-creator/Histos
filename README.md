@@ -55,7 +55,7 @@ Because the agent can only propose, you can leave it working through a queue and
 |---|---|
 | **The agent does on its own** | interview you, propose the project brief and the plan of cards, pick up work, classify tiers, propose models and drafts |
 | **Needs your yes in the conversation** | adding a dependency, the model a card is worked with |
-| **Only you** | `approve`, `reject`, `retry`, `accept-edit`, approving the plan and changes to `PROJECT.md` / `ARCHITECTURE.md`, `arrange` |
+| **Only you** | `approve`, `done`, `reject`, `retry`, `accept-edit`, approving the plan and changes to `PROJECT.md` / `ARCHITECTURE.md`, `arrange` |
 
 How much of this is enforced and how much is a rule the agent follows: [docs/trust-model.md](docs/trust-model.md).
 

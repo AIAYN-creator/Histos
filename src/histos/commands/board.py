@@ -465,7 +465,7 @@ def _routing_label(c: operations.CardSummary) -> str:
     elif c.proposed_executor:
         parts.append(f"proposed executor {c.proposed_executor}?")
     if c.estimate is not None:
-        if not c.tier:
+        if not c.tier and not isinstance(c.estimate.agent, estimates.Human):
             parts.insert(0, "unclassified")
         parts += estimates.status_parts(c.estimate)
     if c.token_usage is not None and c.token_usage.status != tokens.STATUS_NO_TRANSCRIPTS:

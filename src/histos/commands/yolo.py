@@ -15,24 +15,13 @@ from pathlib import Path
 from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, pauses, workers
 from .. import yolo, yolo_budget, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
-from ._shared import _vault_root
+from ._shared import _vault_root, typed_confirmation
 
 TIERS = ("fast", "exec", "reasoning")
 
 
 def _confirm(vault_root: Path) -> bool:
-    """The human types the vault's name in a real terminal."""
-    if not sys.stdin.isatty():
-        print("error: yolo start/resume need an interactive terminal (only the human starts yolo)", file=sys.stderr)
-        return False
-    try:
-        typed = input(f"Type the vault's name ({vault_root.name}) to confirm: ").strip()
-    except EOFError:
-        return False
-    if typed != vault_root.name:
-        print("error: that isn't the vault's name -- nothing started", file=sys.stderr)
-        return False
-    return True
+    return typed_confirmation("the vault's name", vault_root.name, "yolo start/resume", "nothing started")
 
 
 CONFIRM = _confirm  # tests swap it

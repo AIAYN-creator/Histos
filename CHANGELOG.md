@@ -11,13 +11,14 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **`{model}` in a worker's command** (`workers.json`, with `model_ids`): Histos tells the CLI which model to use, for building and for reviewing. Until now a worker with several models ran its command as it was, and nobody knew which one worked. `doctor` points those out. Existing files keep working.
 - **`yolo start --at 23:30`** schedules a session: you confirm now, and that terminal waits. `yolo status` shows it and `yolo stop` cancels it. Without `--run`, `yolo wait-start` lets the orchestrator wait for it.
 - **`yolo start --until 07:00`**: past that time no new card is handed out, what's under way finishes, and the session stops with `deadline`. `yolo resume` takes `--until` or `--no-until`.
-
 - **`histos describe --clear-note`** removes the note a parked card kept, and `histos doctor` points out the ones left by earlier versions. It never removes a rejection's note.
+- **`histos done <id> [--note] [--hours]`**: closes a task you did yourself, such as a lab experiment, without a document to propose. Only for cards assigned with `--by human`, and it asks you to type the card's name. `status`, `estimate --coverage` and `report` list these tasks apart from the agents'.
 
 ### Changed
 
 - **`classify` looks at how much a card asks for:** a short card with five or more things in its `done_when` no longer comes out `fast`, and `classify` suggests splitting it (`done_when_items`). New vaults have the rule; in the others, `histos doctor` gives you the line to add.
 - **The `AGENTS.md` template no longer names model versions**, and carries its own revision number. `histos doctor` asks you to copy it only when its text changes, not with every version of Histos; it asks once more this time.
+- **A card assigned with `--by human` gets no tokens**: an agent working on something else at the same time no longer charges them to it.
 - **With `yolo --run`, a card that depends on a code card waits until that card's branch is merged.** Before, approving one by hand let the next card start without its code. `histos yolo status` names the branch to merge.
 
 ### Fixed

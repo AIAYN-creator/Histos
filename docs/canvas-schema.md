@@ -98,10 +98,11 @@ Whatever Obsidian/JSON Canvas doesn't interpret natively lives as YAML frontmatt
 | `proposed_executor` | string | `model --executor`, `model --proposed-executor` | opt-in external executor identifier proposed for the card (only when `executors.enabled: true`) |
 | `approved_executor` | string | `model --executor`, `model --approved-executor --authorized` | the human-approved executor recorded on the card and used to group estimates/metrics. A tier-changing `classify` clears both executors and emits `executor_cleared` |
 | `approved_by` | `human` \| `agent:<reviewer>` | `approve`, `yolo review --approve` | who approved the card. `agent:<reviewer>` only from a yolo session's reviewer (v4.0); an approved card without the field was approved by a human. `status` marks agent approvals, `report` adds who approved each card, and `doctor` warns when an agent approval isn't in the event log |
+| `human_hours` | number | `done --hours` | what a task you did yourself took. Missing when you didn't say |
 | `proposed_by` | string | `propose` | the worker that wrote the pending proposal; cleared by `reject`. A yolo reviewer can never be it |
 | `yolo_role` | `orchestrator` \| `builder` \| `reviewer` | `propose` | `proposed_by`'s role in the yolo session it proposed in; cleared by `reject` |
 | `eval_results` | mapping | `propose` | the last evals run: `passed`, `attempt` (for the 3-attempt cap), `at`, and `checks` (each with `name`, `passed`, and `error`/`detail`) |
-| `content_hash` | 64 hex characters | `add-card`, `approve`, `accept-edit` | SHA-256 of the body as Histos last wrote it legitimately; the `content_untouched` eval compares against it |
+| `content_hash` | 64 hex characters | `add-card`, `approve`, `done`, `accept-edit` | SHA-256 of the body as Histos last wrote it legitimately; the `content_untouched` eval compares against it |
 | `estimate` | mapping | `status`, `classify` | the card's estimate while it is open: `agent_hours` and `review_hours`, each `{median, p80, basis}` (hours, 2 decimals; `null` when there isn't enough history), plus `at`, the date. `p80` is "if it goes badly": 4 in 5 similar cards finished sooner. **`review_hours` is computed from the human's *active* review time** -- the calendar time a card waited, minus the stretches the human was away between `histos pause` and their next decision -- not from the calendar time. Only rewritten when the rounded numbers change |
 | `estimated_duration_hours` | number | `status`, `classify` | agent median + review median (the active review time above); `null` when either is missing |
 | `actual_duration_hours` | number | `approve` | what the card really took: its agent time + its *active* review time (calendar waiting minus the human's `histos pause` stretches), up to the approval. Left empty when the log doesn't hold the card's whole life |
@@ -307,7 +308,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `ts` | when, in UTC with milliseconds — durations are differences between events |
 | `event` | what happened (table below) |
 | `card` | the card, or `null` for vault-wide events |
-| `actor` | `human` for the human's commands (`approve`, `reject`, `retry`, `accept-edit`, `guide approve/reject`, `init`, `arrange`, `status`) and everything the desktop app does; `agent` for the rest, including a yolo reviewer's `yolo review` |
+| `actor` | `human` for the human's commands (`approve`, `done`, `reject`, `retry`, `accept-edit`, `guide approve/reject`, `init`, `arrange`, `status`) and everything the desktop app does; `agent` for the rest, including a yolo reviewer's `yolo review` |
 | `worker` | the card's `worker` at that moment, if any — tells the parent's time from a subagent's |
 | `data` | what's specific to the event |
 | `transitions` | every card whose status the command changed — this one *or any other*: approving a card records the dependents it unblocked. On the command's last event |
@@ -336,6 +337,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `proposed` | `propose` that passed the evals | `attempt` (or `null` without evals), `words`, `lines` |
 | `proposal_refused` | `propose` that failed the evals | `attempt`, `failed` (eval names), `words`, `lines` |
 | `approved` / `rejected` | `approve` / `reject`, or `yolo review` | `approved_by` (`human` or `agent:<reviewer>`), `words`, `lines` of the approved text / `feedback`, `rejected_by`. From a yolo reviewer whose model is known, also `reviewer_model` and `reviewer_model_source`: `requested` (Histos named it in the command) or `declared` (only the configuration says so) |
+| `done` | `done` (human) | `note`, `hours` (either can be `null`). The card goes to Approved; its time is never part of the agents' estimates |
 | `retry` / `edit_accepted` | `retry` / `accept-edit` | — |
 | `guide_proposed` / `guide_approved` / `guide_rejected` | `guide ...` | `file`, plus `words`/`lines`, or `feedback` and `recorded_in` (where the decision went, or `null`) |
 | `plan_proposed` / `plan_approved` / `plan_rejected` | `plan ...` | `cards`, plus `feedback` and `recorded_in` on a rejection |

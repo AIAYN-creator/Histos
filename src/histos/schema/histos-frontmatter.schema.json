@@ -54,6 +54,7 @@
       "pattern": "^(human|agent:[A-Za-z0-9._-]+)$",
       "description": "Who approved the card: human, or agent:<reviewer> in a yolo session. Missing on an approved card means human (cards from before v4.0)."
     },
+    "human_hours": { "type": "number", "exclusiveMinimum": 0, "description": "What a task the human closed with `done` took, if they said (done --hours)." },
     "proposed_by": { "type": "string", "minLength": 1, "description": "The worker that wrote the pending proposal." },
     "yolo_role": { "enum": ["orchestrator", "builder", "reviewer"], "description": "proposed_by's role in the yolo session it proposed in." },
     "eval_results": {

@@ -14,12 +14,15 @@ v3.2 vault, dec-tiempos):
   (`review_hours`, nights included) and active (`review_active_hours`), leaving out the hours the
   human was away -- their `histos pause` until their next decision (pauses.py).
 - Time in Backlog or Blocked counts for neither.
+- A task the human closed with `done` is a `HumanTask`, never a Sample: how long people take says
+  nothing about how long an agent does, and only the hours they gave count.
 - A card already In progress or in review when the log starts gives no sample (its start is
   unknown); a card whose colors changed by hand during its life is `approximate`.
 """
 from __future__ import annotations
 
 import json
+import statistics
 from bisect import bisect_right
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -58,6 +61,14 @@ class Sample:
 
 
 @dataclass(frozen=True)
+class HumanTask:
+    vault: str
+    card: str
+    done_at: datetime
+    hours: float | None  # what the human said it took; None if they didn't
+
+
+@dataclass(frozen=True)
 class Progress:
     """What an open card has accumulated so far -- for the critical path's "what's left"."""
     state: str | None
@@ -90,6 +101,9 @@ class _Card:
     worker_kinds: set[str] = field(default_factory=set)
     implement_open: datetime | None = None  # an implementation under way (after approval)
     implement_s: float = 0.0
+    by_human: bool = False              # assigned with --by human
+    done: bool = False                  # closed with `done`
+    human_hours: float | None = None
 
 
 def _ts(text: str) -> datetime:
@@ -117,12 +131,13 @@ class _Replay:
         if c.agent_open is None:
             return
         start = c.agent_open
-        done = self.last_done.get(c.worker)
+        done = None if c.by_human else self.last_done.get(c.worker)
         if done and done[1] != card_id and done[0] > start:
             start = min(done[0], now)  # the worker was busy with another card until then
         c.agent_s += max(0.0, (now - start).total_seconds())
         c.agent_open = None
-        self.last_done[c.worker] = (now, card_id)
+        if not c.by_human:  # a task of the human's keeps no agent busy
+            self.last_done[c.worker] = (now, card_id)
         if c.worker:
             c.worker_kinds.add(_kind(c.worker) or "")
 
@@ -156,6 +171,9 @@ class _Replay:
                     self._close_agent(card_id, c, now)  # the old worker's share counts
                     c.agent_open = now
                 c.worker = e.get("worker")
+                c.by_human = data.get("by") == "human"
+            elif name == "done":
+                c.done, c.human_hours = True, data.get("hours")
             elif name == "proposal_refused":
                 if c.agent_open is not None and data.get("attempt") == MAX_ATTEMPTS:
                     self._close_agent(card_id, c, now)
@@ -264,8 +282,18 @@ def vault_samples(vault_root: Path, home: Path | None = None) -> list[Sample]:
     return _vault_history(vault_root, home)[0]
 
 
-def _vault_history(vault_root: Path, home: Path | None, away: "_Away | None" = None) -> tuple[list[Sample], list[str]]:
-    """(samples, ids of the cards created in this vault's log), from a single read of the log.
+def human_tasks(vault_root: Path) -> list[HumanTask]:
+    """The tasks the human closed with `done` in this vault, oldest first."""
+    return _human_tasks(_replay(vault_root), _vault_id(vault_root))
+
+
+def _human_tasks(replay: _Replay, vault: str) -> list[HumanTask]:
+    return sorted((HumanTask(vault, card_id, c.approved_at, c.human_hours) for card_id, c in replay.cards.items()
+                   if c.done and c.approved_at is not None), key=lambda t: t.done_at)
+
+
+def _vault_history(vault_root: Path, home: Path | None, away: "_Away | None" = None) -> tuple[list[Sample], list[str], list[HumanTask]]:
+    """(samples, ids of the cards created in this vault's log, the human's tasks), from a single read of the log.
     `away` is the human's pauses when the caller already has them (read_all reads them once)."""
     replay = _replay(vault_root)
     vault = _vault_id(vault_root)
@@ -273,7 +301,7 @@ def _vault_history(vault_root: Path, home: Path | None, away: "_Away | None" = N
         away = _Away(_pause_spans(home, datetime.now(timezone.utc)))
     result = []
     for card_id, c in replay.cards.items():
-        if c.approved_at is None or c.incomplete or c.rounds == 0:
+        if c.approved_at is None or c.incomplete or c.rounds == 0 or c.done:
             continue
         kinds = c.worker_kinds - {""}
         result.append(Sample(
@@ -287,7 +315,7 @@ def _vault_history(vault_root: Path, home: Path | None, away: "_Away | None" = N
             approximate=c.approximate,
             executor=c.executor or c.executor_after,
         ))
-    return sorted(result, key=lambda s: s.approved_at), replay.created
+    return sorted(result, key=lambda s: s.approved_at), replay.created, _human_tasks(replay, vault)
 
 
 def open_progress(vault_root: Path, now: datetime | None = None, home: Path | None = None) -> dict[str, Progress]:
@@ -334,18 +362,33 @@ def read_all(home: Path | None = None, skipped: list[str] | None = None) -> tupl
     """`samples()` plus, for each vault id, the ids of the cards its own log saw created -- what
     estimates.card_types needs to tell which prefixes a vault uses. One read of every log (inside
     `snapshot()`, one read for the whole block)."""
+    found, ids, _ = _read_once(home, skipped)
+    return list(found), {vault: list(cards) for vault, cards in ids.items()}
+
+
+def read_human(home: Path | None = None) -> list[HumanTask]:
+    """The human's tasks of every registered vault."""
+    return list(_read_once(home, None)[2])
+
+
+def _read_once(home: Path | None, skipped: list[str] | None) -> tuple[list[Sample], dict[str, list[str]], list[HumanTask]]:
     memo = _snapshot.get()
     if memo is None:
         return _read_all(home, skipped)
     key = str(home)
     if key not in memo:
         notes: list[str] = []
-        found, ids = _read_all(home, notes)
-        memo[key] = (found, ids, notes)
-    found, ids, notes = memo[key]
+        memo[key] = (*_read_all(home, notes), notes)
+    found, ids, human, notes = memo[key]
     if skipped is not None:
         skipped += notes
-    return list(found), {vault: list(cards) for vault, cards in ids.items()}
+    return found, ids, human
+
+
+def human_median(home: Path | None = None) -> float | None:
+    """What a task of the human's usually takes, from the hours they gave. None without any."""
+    hours = [t.hours for t in read_human(home) if t.hours is not None]
+    return statistics.median(hours) if hours else None
 
 
 _snapshot: ContextVar[dict | None] = ContextVar("histos_history_snapshot", default=None)
@@ -366,10 +409,11 @@ def snapshot() -> Iterator[None]:
         _snapshot.reset(token)
 
 
-def _read_all(home: Path | None, skipped: list[str] | None) -> tuple[list[Sample], dict[str, list[str]]]:
+def _read_all(home: Path | None, skipped: list[str] | None) -> tuple[list[Sample], dict[str, list[str]], list[HumanTask]]:
     seen: set[str] = set()
     result: list[Sample] = []
     card_ids: dict[str, list[str]] = {}
+    human: list[HumanTask] = []
     away = _Away(_pause_spans(home, datetime.now(timezone.utc)))  # one human: the pauses are read once
     for vault_root in registered_vaults(home):
         if not events.log_path(vault_root).exists():
@@ -381,10 +425,11 @@ def _read_all(home: Path | None, skipped: list[str] | None) -> tuple[list[Sample
             continue
         seen.add(vault)
         try:
-            found, created = _vault_history(vault_root, home, away)
+            found, created, tasks = _vault_history(vault_root, home, away)
             result += found
+            human += tasks
             card_ids[vault] = created
         except (OSError, ValueError, KeyError) as e:
             if skipped is not None:
                 skipped.append(f"{vault_root}: {e}")
-    return sorted(result, key=lambda s: s.approved_at), card_ids
+    return sorted(result, key=lambda s: s.approved_at), card_ids, human

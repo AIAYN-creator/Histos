@@ -244,6 +244,12 @@ def render_markdown(
         lines += [f"| {g.model} | {g.source} | {g.approved} | {g.rejected} |" for g in m.by_reviewer_model]
         lines.append("")
 
+    if m.human_tasks:
+        lines += ["### Human Tasks", "", "Closed by you with `histos done`; no estimate uses them.", "",
+                  "| Card | Done | Hours |", "|---|---|---|"]
+        lines += [f"| {t.card} | {t.done_at.astimezone().date().isoformat()} | {_fmt(t.hours)} |" for t in m.human_tasks]
+        lines.append("")
+
     lines += [
         "## 4. Critical Path Drift",
         "",

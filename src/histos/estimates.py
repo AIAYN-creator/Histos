@@ -133,9 +133,15 @@ UNCLASSIFIED = Unclassified()
 
 
 @dataclass(frozen=True)
+class Human:
+    """A card assigned to the human: an agent's history says nothing about it."""
+    usual_hours: float | None  # the median of the human's closed tasks, if they gave any hours
+
+
+@dataclass(frozen=True)
 class CardEstimate:
-    agent: Estimate | Missing | Unclassified
-    review: Estimate | Missing
+    agent: Estimate | Missing | Unclassified | Human
+    review: Estimate | Missing | Human
 
 
 def dependency_bucket(count: int) -> int:
@@ -469,4 +475,6 @@ def format_estimate(name: str, e: Estimate | Missing | Unclassified) -> str | No
 def status_parts(e: CardEstimate) -> list[str]:
     """['agent ~25 min (≤50 min)', 'review ~3 h (≤1 d)'] -- the agent part is left out for an
     unclassified card (status says 'unclassified' itself)."""
+    if isinstance(e.agent, Human):
+        return ["human " + ("no data" if e.agent.usual_hours is None else format_hours(e.agent.usual_hours))]
     return [p for p in (format_estimate("agent", e.agent), format_estimate("review", e.review)) if p]

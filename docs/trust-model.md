@@ -1,6 +1,6 @@
 # Trust model
 
-The rules in [`AGENTS.md`](../src/histos/templates/AGENTS.md) — never write to `content/*.md`, never pass `--authorized` without the human's yes, never run the human's commands (`approve`, `reject`, `retry`, `accept-edit`...), never touch `histos.config.yaml` or `evals/`, never run `histos arrange` unless asked — are a **prose convention**: they depend on the agent choosing to follow them. Histos backs some of them with real checks, and is honest about the rest.
+The rules in [`AGENTS.md`](../src/histos/templates/AGENTS.md) — never write to `content/*.md`, never pass `--authorized` without the human's yes, never run the human's commands (`approve`, `done`, `reject`, `retry`, `accept-edit`...), never touch `histos.config.yaml` or `evals/`, never run `histos arrange` unless asked — are a **prose convention**: they depend on the agent choosing to follow them. Histos backs some of them with real checks, and is honest about the rest.
 
 ## What's enforced for any agent
 
