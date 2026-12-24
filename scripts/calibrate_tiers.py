@@ -42,7 +42,8 @@ def measure(vault: Path) -> list[tuple[str, Inputs]]:
         before = dict(card, color=canvas.IN_PROGRESS)  # leaves its own approved content out
         full = context.join(context.card_sections(vault, data, before))
         deps = len(context.dependencies(vault, data, card))
-        rows.append((card["id"], Inputs(card_text, full, deps, len(meta.get("sources") or []))))
+        rows.append((card["id"], Inputs(card_text, full, deps, len(meta.get("sources") or []),
+                                         str(meta.get("done_when") or ""))))
     return rows
 
 
@@ -89,6 +90,10 @@ def main() -> int:
     for name in heuristics.CHECKS:
         hits = sum(heuristics.parse(name).evaluate(r[2], cfg.terms).holds for r in results)
         print(f"  {name:30s} {hits}")
+
+    items = {t: sorted(heuristics.MEASURES["done_when_items"](r[2]) for r in results if r[3].tier == t) for t in tiers.PRECEDENCE}
+    print("\nthings asked for in done_when: " + " · ".join(
+        f"{t} median {v[len(v) // 2]}, max {v[-1]}" for t, v in items.items() if v))
 
     total = Counter(r[3].tier for r in results)
     by_default = sum(r[3].by_default for r in results)
