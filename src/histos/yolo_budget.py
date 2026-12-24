@@ -80,14 +80,15 @@ def sources_for(vault_root: Path, cfg, worker_sources: Iterable[dict] = (), *, r
     return found
 
 
-def measure(vault_root: Path, started_at: str, sources: Iterable) -> Usage:
+def measure(vault_root: Path, started_at: str, sources: Iterable, *, until: str | None = None) -> Usage:
     since = datetime.fromisoformat(started_at)
+    end = datetime.fromisoformat(until) if until else None
     cfg = config.load(vault_root)
     table = tokens._build_pricing_table(cfg.token_pricing if cfg else None)
     total, usd, unpriced = 0, 0.0, False
     for source in sources:
         for record in source.read_records():
-            if record.ts < since:
+            if record.ts < since or (end is not None and record.ts > end):
                 continue
             total += (record.input_tokens + record.output_tokens
                       + record.cache_creation_tokens + record.cache_read_tokens)

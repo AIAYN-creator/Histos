@@ -310,7 +310,7 @@ In a real terminal: it asks you to type the vault's name, so no agent can start 
 
 ### 4. Follow it, stop it, pick it up
 
-- `histos yolo status`, from any terminal: cards, budget, branch, what's running right now.
+- `histos yolo status`, from any terminal: cards, budget, branch, what's running right now. Once the session has stopped, its summary: why it stopped, time running, tokens, cards approved and parked, rejections and what's left. It keeps showing the last session until you start another.
 - **What the budget counts:** with `--run`, the tokens of the workers' own runs, read from their logs (for Claude Code, only the transcripts of sessions that ran in the repository or in a yolo scratch folder, so your other Claude sessions don't count). Cache reads count as tokens like any other: a CLI agent re-reads its whole context on every turn, so a small card can take a few hundred thousand tokens. Without `--run`, Claude Code counts for the sessions opened in the vault or in the repository, plus any other session from which one of the yolo identities asks for work, takes a card or reviews one. Your other projects don't count, and neither does a conversation you follow the session from, as long as it's opened somewhere else and doesn't take part.
 - **Ctrl+C** once: running workers finish, then it stops. Twice: they're killed, child processes included. `histos yolo stop` stops it from another terminal; `--finish` closes it for good.
 - `histos yolo resume` (a terminal again) picks up a stopped or cut session, after a dead battery too. It never throws away uncommitted work: if a card branch has some, it stops and leaves the decision to you. Raise the budget with `--budget-tokens`.

@@ -104,18 +104,37 @@ def park(vault_root: Path, state: dict, card_id: str, reason: str, data: dict | 
     events.emit("yolo_parked", card=card_id, reason=reason)
 
 
-def end(vault_root: Path, state: dict, reason: str) -> None:
+def spent(vault_root: Path, state: dict) -> dict | None:
+    """What a session that has stopped used, or None if it can't be measured."""
+    if state.get("usage"):
+        return state["usage"]
+    until = state.get("ended_at") or state.get("updated_at")
+    try:
+        u = yolo_budget.measure(vault_root, state["started_at"], budget_sources(vault_root, state), until=until)
+    except (HistosError, OSError, ValueError):
+        return None  # a summary without tokens, never a session that can't stop
+    return {"tokens": u.tokens, "usd": u.usd, "unpriced": u.unpriced}
+
+
+def end(vault_root: Path, state: dict, reason: str, *, finish: bool = False) -> Path | None:
     """stop <reason>: with nothing left for the agents (backlog_empty, waiting_for_human) the
-    session finishes and is archived; anything else stops it, keeping yolo.json for resume."""
-    finished = reason in yolo.FINISHING
-    state["left"] = left(canvas.load(vault_root), state)
+    session finishes and is archived; anything else stops it, keeping yolo.json for resume, unless
+    the human closes it (`finish`). Returns the archived file. Closing a session that had already
+    stopped keeps what was recorded when it did."""
+    finished = finish or reason in yolo.FINISHING
+    if state.get("status") == yolo.STATUS_RUNNING:
+        state["ended_at"] = yolo.now()
+        state["left"] = left(canvas.load(vault_root), state)
+        state["usage"] = spent(vault_root, state)
+    else:
+        reason = state.get("stop_reason") or reason
     state["status"] = yolo.STATUS_FINISHED if finished else yolo.STATUS_STOPPED
     state["stop_reason"] = reason
     events.emit("yolo_stopped", reason=reason, finished=finished)
     if finished:
-        yolo.archive(vault_root, state)
-    else:
-        yolo.save(vault_root, state)
+        return yolo.archive(vault_root, state)
+    yolo.save(vault_root, state)
+    return None
 
 
 def step(vault_root: Path, *, as_identity: str | None = None, busy: frozenset[str] = frozenset()) -> Action:

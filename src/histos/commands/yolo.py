@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, lock, operations, pauses, workers, yolo, yolo_budget, yolo_ops
+from .. import canvas, config, events, frontmatter, gitops, lock, operations, pauses, workers, yolo, yolo_budget, yolo_ops, yolo_summary
 from ..errors import HistosError
 from ._shared import _vault_root
 
@@ -134,14 +134,10 @@ def cmd_yolo_stop(args: argparse.Namespace) -> int:
         with lock.vault_lock(vault_root, "yolo stop", actor="human"):
             state = yolo_ops.read_state(vault_root)
             if state["status"] == yolo.STATUS_RUNNING or args.finish:
-                state["status"] = yolo.STATUS_FINISHED if args.finish else yolo.STATUS_STOPPED
-                state["stop_reason"] = "human"
-                events.emit("yolo_stopped", reason="human", finished=bool(args.finish))
-                if args.finish:
-                    target = yolo.archive(vault_root, state)
+                target = yolo_ops.end(vault_root, state, "human", finish=args.finish)
+                if target is not None:
                     print(f"yolo session closed and kept in {target.name}")
                     return 0
-                yolo.save(vault_root, state)
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -176,6 +172,15 @@ def _same_model_reviews(vault_root: Path, state: dict) -> list[str]:
     return out
 
 
+def _print_summary(vault_root: Path, state: dict) -> None:
+    summary = yolo_summary.build(vault_root, {**state, "usage": yolo_ops.spent(vault_root, state)})
+    for line in yolo_summary.lines(summary):
+        print(f"  {line}")
+    decisions = {cid for cid in summary.approved if cid.startswith("dec-")}
+    if decisions and state.get("status") == yolo.STATUS_FINISHED:
+        print(f"  decisions approved by agents -- read them before merging: {', '.join(sorted(decisions))}")
+
+
 def cmd_yolo_status(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
@@ -184,7 +189,12 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     if session is None:
-        print("no yolo session")
+        last = yolo_summary.last_finished(vault_root)
+        if last is None:
+            print("no yolo session")
+            return 0
+        print(f"no yolo session running -- the last one, {last.get('session_id')} on branch '{last.get('branch')}':")
+        _print_summary(vault_root, last)
         return 0
     s = session.state
     data = canvas.load(vault_root)
@@ -192,7 +202,9 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
     print(f"yolo {s['session_id']}: {s['status']}" + (f" ({s.get('stop_reason')})" if s.get("stop_reason") else ""))
     print(f"  branch: {s.get('branch')} in {s.get('repo')}" + ("  [push pending]" if s.get("push_pending") else ""))
     print(f"  mode: {'--run (Histos runs the workers)' if s.get('run') else 'agent walks it with yolo next'}")
-    if s.get("budget"):
+    if s["status"] != yolo.STATUS_RUNNING:
+        _print_summary(vault_root, s)
+    elif s.get("budget"):
         try:
             sources = yolo_ops.budget_sources(vault_root, s)
             u = yolo_budget.measure(vault_root, s["started_at"], sources)
@@ -212,7 +224,7 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
     for card_id, entry in (s.get("cards") or {}).items():
         state_name = operations.STATE_NAMES.get(color.get(card_id), "?")
         print(f"  - {card_id}: {state_name}" + (f", commit {entry['commit'][:8]}" if entry.get("commit") else ""))
-    for p in s.get("parked") or []:
+    for p in (s.get("parked") or []) if s["status"] == yolo.STATUS_RUNNING else []:
         print(f"  parked: {p['card']} ({p['reason']})")
     running = _running_workers(vault_root, s["started_at"])
     if running:
@@ -287,6 +299,8 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
             state = yolo_ops.read_state(vault_root)
             state["budget"] = _budget(args, state.get("budget"))
             state["status"], state["stop_reason"] = yolo.STATUS_RUNNING, None
+            for key in ("ended_at", "left", "usage"):  # what the stop recorded
+                state.pop(key, None)
             state.setdefault("resumed_at", []).append(yolo.now())
             yolo.save(vault_root, state)
         if not state.get("run"):

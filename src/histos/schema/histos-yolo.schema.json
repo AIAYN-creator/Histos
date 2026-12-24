@@ -211,6 +211,20 @@
       "description": "Without --run: the Claude Code sessions its identities worked from. The budget counts them whatever folder they were opened in.",
       "items": { "type": "string" }
     },
+    "ended_at": {
+      "type": "string",
+      "description": "When the session last stopped. Gone again after a resume."
+    },
+    "usage": {
+      "type": ["object", "null"],
+      "description": "What the session had spent when it stopped, or null if it couldn't be measured.",
+      "required": ["tokens"],
+      "properties": {
+        "tokens": { "type": "integer", "minimum": 0 },
+        "usd": { "type": "number", "minimum": 0 },
+        "unpriced": { "type": "boolean" }
+      }
+    },
     "left": {
       "type": "array",
       "description": "When the session stopped: the cards not approved yet, and what each one waits for.",
