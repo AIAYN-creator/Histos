@@ -159,3 +159,52 @@ def test_negated_conditions_read_naturally():
     assert (files.holds, files.detail) == (True, "no file operations terms")
     code = heuristics.parse("no_code_blocks").evaluate(inputs("```\nx\n```"))
     assert (code.holds, code.detail) == (False, "fenced code block")
+
+
+# ---- how much a card asks for ----
+
+EIGHT = ("Los totales cuadran con el informe; la agenda solo ofrece huecos libres; se ve bien en un movil; "
+         "hay una pagina publica de reserva; no quedan textos en ingles; Escape cierra los dialogos; "
+         "hay boton de feedback; probado en tableta sin errores")
+
+
+@pytest.mark.parametrize("text, count", [
+    ("", 0),
+    (EIGHT, 8),
+    ("La plantilla incluye README.md y la version 4.0.2 sin cambios.", 1),          # dots inside words
+    ("El aviso sale una vez. Todo con tests nuevos. Con tests.", 2),                # under three words: no
+    ("- la primera cosa pedida\n- la segunda cosa pedida\n- otra", 2),
+])
+def test_done_when_items(text, count):
+    i = Inputs("", "", 0, 0, text)
+    assert heuristics.parse("done_when_items <= 4").evaluate(i).detail == f"done_when_items = {count}"
+
+
+def test_a_short_card_that_asks_for_many_things_is_not_fast(initialized_vault, monkeypatch, capsys):
+    v = initialized_vault
+    run(monkeypatch, v, "add-card", "cod-many", "--title", "Muestra", "--description", "Ajustes pedidos", "--done-when", EIGHT)
+    run(monkeypatch, v, "add-card", "cod-few", "--title", "Muestra", "--description", "Ajustes pedidos",
+        "--done-when", "El aviso sale una vez; se puede silenciar siempre; cada parada dice el motivo; todo con tests")
+    capsys.readouterr()
+    run(monkeypatch, v, "classify", "cod-many")
+    out = capsys.readouterr().out
+    assert "cod-many -> exec" in out and "done_when_items = 8 fails" in out and "asks for 8 things" in out
+    run(monkeypatch, v, "classify", "cod-few")
+    out = capsys.readouterr().out
+    assert "cod-few -> fast" in out and "splitting" not in out
+
+
+def test_a_config_without_the_rule_works_as_before_and_doctor_gives_the_line(initialized_vault, monkeypatch, capsys):
+    from histos import config, doctor
+    v = initialized_vault
+    path = config.config_path(v)
+    lines = path.read_text(encoding="utf-8").splitlines()
+
+    def tip():
+        return next(f for f in doctor.diagnose(v).findings if f.check == "v3_config")
+    assert "tip" not in tip().message
+    path.write_text("\n".join(x for x in lines if "done_when_items" not in x) + "\n", encoding="utf-8")
+    assert tip().status == "ok" and "done_when_items <= 4" in tip().message
+    run(monkeypatch, v, "add-card", "cod-many", "--title", "Muestra", "--description", "Ajustes pedidos", "--done-when", EIGHT)
+    run(monkeypatch, v, "classify", "cod-many")
+    assert "cod-many -> fast" in capsys.readouterr().out

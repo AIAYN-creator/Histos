@@ -30,6 +30,7 @@ tiers:
       - "dependency_count <= 1"
       - "no_code_blocks"
       - "not file_operations_mentioned"
+      - "done_when_items <= 4"         # a short card that asks for many things isn't a quick one
 
 # Extra words for the *_terms_present conditions, added to the built-in lists:
 # terms:

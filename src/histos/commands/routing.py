@@ -50,6 +50,8 @@ def cmd_classify(args: argparse.Namespace) -> int:
         counts[result.tier] += 1
         defaults += result.by_default
         print(result.render(card["id"]))
+        if hint := tiers.split_hint(result):
+            print(f"  {hint}")
         if args.dry_run:
             continue
         md_path = canvas.card_file_path(vault_root, card)

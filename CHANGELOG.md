@@ -16,6 +16,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- **`classify` looks at how much a card asks for:** a short card with five or more things in its `done_when` no longer comes out `fast`, and `classify` suggests splitting it (`done_when_items`). New vaults have the rule; in the others, `histos doctor` gives you the line to add.
 - **The `AGENTS.md` template no longer names model versions**, and carries its own revision number. `histos doctor` asks you to copy it only when its text changes, not with every version of Histos; it asks once more this time.
 - **With `yolo --run`, a card that depends on a code card waits until that card's branch is merged.** Before, approving one by hand let the next card start without its code. `histos yolo status` names the branch to merge.
 
