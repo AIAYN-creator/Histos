@@ -101,7 +101,7 @@ def write_draft(vault_root: Path, card_id: str, draft: Draft) -> Path:
 
 REJECTED_DIR = Path(events.LOG_DIR) / "yolo" / "rejected"
 NOTICES_DIR = Path(events.LOG_DIR) / "yolo" / "notices"
-MAX_NOTICE_CHARS = 4000
+MAX_NOTICE_CHARS = 5000
 
 
 def rejected_path(vault_root: Path, card_id: str, role: str) -> Path:
@@ -147,7 +147,7 @@ def attempts_used(log: Iterable[dict], card_id: str, role: str = "builder", sinc
     """Attempts spent on a card, read from events.jsonl (no counter of its own that could drift).
 
     Builder: runs that didn't end in a proposal passing the evals -- a failed or timed-out run, an
-    invalid output, or a proposal the evals refused. A human `rejected` or `retry` gives 3 new ones.
+    invalid output, an oracle that didn't pass, or a proposal the evals refused. A human `rejected` or `retry` gives 3 new ones.
     Reviewer: failed runs and invalid verdicts since the last proposal."""
     resets = {"builder": ("rejected", "retry"), "reviewer": ("proposed",)}[role]
     used = 0
@@ -158,6 +158,8 @@ def attempts_used(log: Iterable[dict], card_id: str, role: str = "builder", sinc
         if name in resets:
             used = 0
         elif name == "worker_finished" and data.get("role") == role and data.get("outcome") not in ("success", "unavailable"):
+            used += 1
+        elif name == "oracle_finished" and role == "builder" and data.get("outcome") != "success":
             used += 1
         elif name == "output_rejected" and data.get("role") == role:
             used += 1

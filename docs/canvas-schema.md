@@ -161,13 +161,21 @@ notifications:               # optional (default: enabled: true)
   enabled: false             # set false to mute desktop notifications for this vault
 private: ["eva-*"]           # optional: cards whose content agents don't see
 human_only: ["dec-*"]        # optional: cards no yolo reviewer can approve or reject
-oracle:                      # optional: needed for an openai-http worker to change code
+oracle:                      # optional: what yolo start --run checks on code cards
+  command: ["python", "-m", "pytest", "-q"]
+  timeout_sec: 900
   writable: ["src/**", "docs/**"]
 ```
 
 **`private`** (optional, v4.0.2): card id patterns (`*`, `?`, `[...]`) for cards an agent shouldn't read, such as the criteria its work will be judged by. `histos status` and `histos context` (the subagent brief included, and as a dependency of another card) show only their id and state, and `histos yolo` never hands them out. You still see them in full in Obsidian, the desktop app and `histos diff`. It keeps the text out of an agent's context; it doesn't lock the files, which an agent could still open. If the setting itself can't be read, every card is treated as private until you fix it.
 
-**`oracle`** (optional, v4.1): `writable` lists the only files a worker without tools may change in a `yolo --run` session, as patterns from the repository's root: `*` stays within a folder and `**` goes into its subfolders. The session keeps the list it started with.
+**`oracle`** (optional, v4.1): what a `yolo start --run` session checks by itself on the cards that change code (`cod-`, `pru-`, `rel-`). Nothing outside such a session uses it, and the session keeps the settings it started with.
+
+- **`command`:** an argument list, never a shell line. Normally your tests. A card is only proposed if it ends with code 0; if not, the attempt is spent and the next one gets its last 40 lines. It has to pass before the session starts, too, and leave no files that git doesn't ignore.
+- **`timeout_sec`:** 900 by default. Past it, the command is killed along with its children.
+- **`writable`:** the only files a worker may change, as patterns from the repository's root: `*` stays within a folder and `**` goes into its subfolders. A `conftest.py` never is. Workers of type `openai-http` need it; with a `cli-headless` one Histos checks afterwards, and refuses the attempt if it went outside.
+
+**The command runs code that a model has just written, as your own user.** Histos hides from it the variables that look like secrets (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`), and isolates nothing. That code could also make the tests pass without testing anything: what stops it is the reviewer and your pull request. Leave the tests out of `writable`.
 
 **`human_only`** (optional, v4.0.3): card id patterns, same format as `private`, for cards only you decide on. In a yolo session agents build them like any other, but `histos yolo review` refuses to approve or reject them, whoever the reviewer is; the proposal waits for you and the session goes on with the rest. `yolo start` copies the patterns into the session, so removing one halfway through has no effect until the next session, while adding one applies at once. If the setting can't be read, every card is `human_only` until you fix it.
 
@@ -329,7 +337,8 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `yolo_committed` | yolo runner, after `gitops.integrate` | `commit`, `branch`, `push_pending` |
 | `worker_started` | yolo runner, `execute_card` | `worker`, `role`, `identity`, `host`, `slot`, `prompt` (size only, never the text) |
 | `worker_finished` | yolo runner, `execute_card` | the same, plus `outcome` (`success`, `failed`, `timeout`, or `unavailable`: its server didn't answer, which spends no attempt), `seconds`, `output` (size), `detail`, `tokens_per_sec` and `tokens` (`input`, `output`) when the worker reports them |
-| `output_rejected` | yolo runner, when a worker's output breaks the contract | `role`, `identity`, `reason` (`no_output_section`, `several_output_sections`, `empty`, `too_large`, `bad_verdict`, `missing_feedback`); never the output itself |
+| `oracle_finished` | yolo runner, after running `oracle.command` | `identity`, `outcome` (`success`, `failed`, `timeout`), `code`, `seconds`, `output` (size only) |
+| `output_rejected` | yolo runner, when a worker's output breaks the contract | `role`, `identity`, `reason` (`no_output_section`, `several_output_sections`, `empty`, `too_large`, `bad_verdict`, `missing_feedback`, `bad_blocks`, `no_blocks`, `not_written`, `not_writable`, `changed_in_tests`); never the output itself |
 | `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models`, `reviewer_model` and `until` if set |
 | `yolo_resumed` | `yolo resume` (human) | `session` |
 | `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `dirty_tree`: the repository has changes Histos didn't make, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
@@ -396,7 +405,7 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
   ```
 
   The text must be whole lines that are in the file exactly once; an empty `SEARCH` creates a file. It can't delete or rename. Only files matching `oracle.writable` in the vault's config can change, and never `.git`, a `conftest.py` or anything reached through a link. Every block is checked before the first one is written: if one doesn't fit, none is applied, the attempt is spent and the next one is told which block failed and why. `yolo start --run` refuses to start without `oracle.writable` when such a worker may take `cod-`, `pru-` or `rel-` cards.
-- **Output contract:** Histos never interprets a worker's free text. An output only counts if it has exactly one line reading `## Output`; anything before it is ignored. After it, a builder writes the proposal draft, which goes to `propose` and its evals. A reviewer writes `verdict: approve`, or `verdict: reject` followed by a `feedback:` line and the text. Anything else is refused and uses up an attempt. A builder has 3 attempts, counted from `events.jsonl`: failed or timed-out runs, refused outputs and proposals refused by the evals. The human's `reject` or `retry` gives 3 new ones. A reviewer's attempts start again with each proposal.
+- **Output contract:** Histos never interprets a worker's free text. An output only counts if it has exactly one line reading `## Output`; anything before it is ignored. After it, a builder writes the proposal draft, which goes to `propose` and its evals. A reviewer writes `verdict: approve`, or `verdict: reject` followed by a `feedback:` line and the text. Anything else is refused and uses up an attempt. A builder has 3 attempts, counted from `events.jsonl`: failed or timed-out runs, refused outputs, an `oracle.command` that didn't pass and proposals refused by the evals. The human's `reject` or `retry` gives 3 new ones. A reviewer's attempts start again with each proposal.
 - **Concurrency:** each worker runs at most `max_concurrency` cards at a time, and that is the only per-machine limit: two workers on the same host run side by side. Only one card that changes the repository (`cod-`, `pru-`, `rel-`) runs at a time, because there is a single working tree. `dec-` and `doc-` cards and reviews don't take that slot.
 - **Review:** a card is reviewed by a worker serving *another* model when the vault allows one, and otherwise by the builder's own worker in a separate session. `yolo start --reviewer-model` fixes the model instead: then only workers that use `{model}` or declare a single model can review.
 

@@ -138,6 +138,9 @@ def _pattern(glob: str) -> re.Pattern:
 
 
 def is_writable(path: str, writable: Iterable[str]) -> bool:
+    """`path` as it is in the repository. Never a conftest.py: pytest runs it without being asked."""
+    if path.lower().rsplit("/", 1)[-1] == "conftest.py":
+        return False
     return any(_pattern(glob).fullmatch(path) for glob in writable)
 
 
@@ -153,8 +156,7 @@ def _locate(repo: Path, raw: str, writable: Iterable[str]) -> str:
     if os.path.normcase(real) != os.path.normcase(lexical):  # a link, or another name for some other file
         raise EditError(f"'{raw}' goes through a link: that isn't allowed")
     path = real.relative_to(root).as_posix()
-    lowered = path.lower().split("/")
-    if ".git" in lowered or lowered[-1] == "conftest.py" or not is_writable(path, writable):
+    if ".git" in path.lower().split("/") or not is_writable(path, writable):
         raise EditError(f"'{raw}' can't be changed here. What can: {', '.join(writable) or 'nothing'}")
     return path
 

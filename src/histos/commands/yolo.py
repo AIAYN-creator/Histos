@@ -8,11 +8,13 @@ always be easy.
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, pauses, workers
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, oracle, pauses, workers
 from .. import yolo, yolo_budget, yolo_edits, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
 from ..hostqueue import REPO_TYPES
@@ -61,6 +63,12 @@ def _allowed_workers(vault_root: Path) -> list[workers.Worker]:
     return usable
 
 
+def _announce_oracle(settings: dict | None) -> None:
+    """The only command that comes from the vault: the human sees it before typing its name."""
+    if (settings or {}).get("command"):
+        print(f"this session will run, from {config.CONFIG_FILENAME}: {subprocess.list2cmdline(settings['command'])}")
+
+
 def _announce_until(until: str | None) -> None:
     """Before confirming: the full date, and what the limit is not."""
     if until:
@@ -87,12 +95,27 @@ def _recover_edits(vault_root: Path) -> None:
 def _oracle(vault_root: Path, args) -> dict | None:
     """The session keeps its own copy: changing the config halfway has no effect on it."""
     cfg = config.load(vault_root)
-    if args.run and not (cfg and cfg.oracle):
+    if args.run and not (cfg and cfg.oracle and cfg.oracle.writable):
         for w in _allowed_workers(vault_root):
             if w.type == workers.HTTP and any(w.takes(f"{prefix}-x") for prefix in REPO_TYPES):
                 raise HistosError(f"--run: '{w.name}' has no tools and changes files through Histos, which needs to know "
                                   "which ones: add oracle.writable to histos.config.yaml, like [\"src/**\"]")
-    return {"writable": cfg.oracle.writable} if cfg and cfg.oracle else None
+    return asdict(cfg.oracle) if cfg and cfg.oracle else None
+
+
+def _check_oracle(repo: Path, branch: str, settings: dict, came_from: str) -> None:
+    """It has to pass before anyone changes anything: otherwise every card would fail."""
+    print(f"checking that '{' '.join(settings['command'])}' passes on '{branch}'...", flush=True)
+    result = oracle.run(settings["command"], settings["timeout_sec"], repo)
+    left = gitops.changed_paths(repo)
+    if result.passed and not left:
+        return
+    if left:
+        raise HistosError(f"the oracle leaves files that git doesn't ignore: {', '.join(left[:5])} -- "
+                          f"add them to .gitignore (you're now on '{branch}')")
+    if came_from != "HEAD":
+        gitops.switch_back(repo, came_from)
+    raise HistosError(f"yolo not started: before any change, {result.explain()}")
 
 
 def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = False) -> dict:
@@ -147,7 +170,10 @@ def _open(vault_root: Path, args, plan: dict, humans: tuple[str, ...], record: d
     if plan["oracle"]:
         state["oracle"] = plan["oracle"]
     state.update(fixed)
+    came_from = gitops.current_branch(plan["repo"])
     gitops.ensure_session_branch(plan["repo"], args.branch, plan["base"])
+    if args.run and (plan["oracle"] or {}).get("command"):
+        _check_oracle(plan["repo"], args.branch, plan["oracle"], came_from)
     with lock.vault_lock(vault_root, "yolo start", actor="human"):
         if record is not None and not yolo_schedule.still_on(vault_root, record):
             raise yolo_schedule.Cancelled("the scheduled start was cancelled")
@@ -166,7 +192,7 @@ def _go(vault_root: Path, args, state: dict) -> int:
     return 0
 
 
-def _start_later(vault_root: Path, args, at: datetime) -> int:
+def _start_later(vault_root: Path, args, at: datetime, confirmed: dict | None) -> int:
     """Waits in this terminal and then does a normal start, from the HEAD of that moment."""
     humans = human_only.patterns(vault_root)  # as confirmed: loosening them meanwhile has no effect
     with yolo_schedule.awake():
@@ -175,7 +201,10 @@ def _start_later(vault_root: Path, args, at: datetime) -> int:
                 print(f"waiting until {yolo_time.show(at)} -- Ctrl+C or 'histos yolo stop' cancels it", flush=True)
                 try:
                     yolo_schedule.wait(vault_root, record)
-                    state = _open(vault_root, args, _prepare(vault_root, args, at, scheduled=True), humans, record)
+                    plan = _prepare(vault_root, args, at, scheduled=True)
+                    if plan["oracle"] != confirmed:
+                        raise HistosError(f"oracle in {config.CONFIG_FILENAME} changed since you confirmed this start")
+                    state = _open(vault_root, args, plan, humans, record)
                 except yolo_schedule.Cancelled:
                     raise
                 except (HistosError, OSError) as e:
@@ -208,11 +237,13 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
         print(f"scheduled start: {yolo_time.show(at)}. This terminal waits for it: closing it cancels the start")
         if not args.run:
             print("without --run, this command ends when the session starts and no longer keeps the computer awake")
+    if args.run:
+        _announce_oracle(plan["oracle"])
     _announce_until(plan["until"])
     if not CONFIRM(vault_root):
         return 1
     if at is not None:
-        return _start_later(vault_root, args, at)
+        return _start_later(vault_root, args, at, plan["oracle"])
     try:
         state = _open(vault_root, args, plan, ())
         yolo_schedule.clear(vault_root)  # one that failed, or whose terminal was closed
@@ -433,6 +464,8 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if state.get("run"):
+        _announce_oracle(state.get("oracle"))
     _announce_until(until)
     if not CONFIRM(vault_root):
         return 1

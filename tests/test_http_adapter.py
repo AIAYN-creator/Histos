@@ -197,7 +197,7 @@ def test_card_types_decide_who_builds_and_who_reviews(tmp_path):
 
 # ---- a whole session ----
 
-def session(monkeypatch, env, server, card_types, model="Qwen Coder"):  # noqa: F811
+def session(monkeypatch, env, server, card_types, model="Qwen Coder", oracle=None):  # noqa: F811
     """yolo --run with two local models: one builds and the other reviews."""
     vault, repo, _ = env
     entries = [local(server.url, card_types=card_types),
@@ -205,7 +205,7 @@ def session(monkeypatch, env, server, card_types, model="Qwen Coder"):  # noqa: 
     workers.path().write_text(json.dumps({"version": 1, "workers": entries}), encoding="utf-8")
     cfg = vault / "histos.config.yaml"
     text = cfg.read_text(encoding="utf-8").replace("name: claude", "name: local").replace("name: gemini", "name: critic")
-    cfg.write_text(text + 'oracle:\n  writable: ["src/**"]\n', encoding="utf-8")
+    cfg.write_text(text + f"oracle: {json.dumps(oracle or {'writable': ['src/**']})}\n", encoding="utf-8")
     run(monkeypatch, vault, "add-card", "doc-d", "--title", "D")
     for card in ("cod-a", "cod-b", "dec-c", "doc-d"):
         path = vault / "content" / f"{card}.md"

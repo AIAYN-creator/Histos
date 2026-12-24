@@ -18,6 +18,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **Workers of type `openai-http`**: `yolo start --run` can use a model served on this machine (llama-server and the like). Only on `127.0.0.1`, one request at a time. If its server is down the session stops with `worker_down` and the card loses no attempt.
 - **A local model can change code**: it writes SEARCH/REPLACE blocks and Histos applies them, all or none, only in the files `oracle.writable` allows. A power cut halfway is undone on resume.
 - **A builder is told why its previous attempt was refused.**
+- **Your tests decide, with `oracle.command`**: in `yolo start --run`, a code card is only proposed if they pass, and a worker that changes files outside `oracle.writable` loses the attempt. Without `oracle` in the config, nothing changes.
 - **`card_types`** in `workers.json`: which cards a worker takes. A local model gets only `cod-` unless you say otherwise.
 
 ### Changed
@@ -30,6 +31,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- **With `yolo --run`, what a card set aside had left uncommitted went into the next card's commit.** Now it stays on its own branch.
 - **On Windows, a `yolo --run` reviewer got the diff with its accents broken.**
 - **After a `yolo --run` session, `histos validate` failed**: it refused the reviewer's name in the cards it had approved (`agent:gemini:review:1`).
 - **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.

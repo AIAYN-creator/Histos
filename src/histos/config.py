@@ -86,7 +86,9 @@ class ExecutorsConfig:
 
 @dataclass
 class OracleConfig:
-    writable: list[str] = field(default_factory=list)  # what a worker without tools may change
+    command: list[str] = field(default_factory=list)   # what has to succeed before a code card is proposed
+    timeout_sec: int = 900
+    writable: list[str] = field(default_factory=list)  # the only files a worker may change; empty: any
 
 
 @dataclass
@@ -264,7 +266,7 @@ def _build(raw: dict) -> Config:
         token_logs=token_logs,
         model_aliases=model_aliases,
         executors=executors,
-        oracle=OracleConfig(writable=list(raw["oracle"]["writable"])) if raw.get("oracle") else None,
+        oracle=OracleConfig(**raw["oracle"]) if raw.get("oracle") else None,
     )
 
 

@@ -119,10 +119,11 @@ def test_a_workers_file_inside_the_vault_is_never_read(initialized_vault, home):
     assert f.status == "warn" and "inside the vault" in f.message
 
 
-def test_no_vault_file_can_declare_commands():
+def test_the_only_command_a_vault_can_declare_is_the_oracles():
     from histos import validation
-    schema = json.dumps(validation._load_named_schema("histos-config.schema.json"))
-    assert '"command"' not in schema
+    schema = validation._load_named_schema("histos-config.schema.json")
+    assert "command" in schema["properties"].pop("oracle")["properties"]
+    assert '"command"' not in json.dumps(schema)
 
 
 TWO = {"models": ("Opus 5.5", "Sonnet 5.5"), "command": ["claude", "-p", "--model={model}"],
