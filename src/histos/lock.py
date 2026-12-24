@@ -121,6 +121,21 @@ def file_lock(path: Path, command: str) -> Iterator[None]:
         os.close(fd)
 
 
+def is_held(path: Path) -> bool:
+    """Whether some process holds the OS lock on `path` right now. It never waits."""
+    try:
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return False
+    try:
+        if not _try_lock(fd):
+            return True
+        _unlock(fd)
+        return False
+    finally:
+        os.close(fd)
+
+
 def locked(command: str, actor: str = "human") -> Callable:
     """For operations.py functions taking vault_root first: `@locked("approve")`. They're the
     human's commands (and the desktop app's), so the actor defaults to 'human'."""

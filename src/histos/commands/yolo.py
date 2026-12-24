@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, operations, pauses, workers, yolo, yolo_budget, yolo_next, yolo_ops, yolo_summary, yolo_time
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, pauses, workers
+from .. import yolo, yolo_budget, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
 from ._shared import _vault_root
 
@@ -84,63 +86,64 @@ def _check_reviewer_model(vault_root: Path, model: str) -> None:
                           "and either use {model} in its command or declare a single model")
 
 
-def cmd_yolo_start(args: argparse.Namespace) -> int:
-    vault_root = _vault_root()
-    try:
-        existing = yolo.load(vault_root)
-        if existing is not None:
-            raise HistosError(f"a yolo session already exists ({existing.status}) -- 'histos yolo resume', "
-                              "or 'histos yolo stop --finish' to close it")
-        if pauses.current() is not None:
-            raise HistosError("a review pause is on -- end it before starting yolo")
-        if args.branch in gitops.PROTECTED:
-            raise HistosError(f"'{args.branch}' can't be the yolo branch")
-        repo = Path(args.repo).resolve()
-        until = yolo_time.parse(args.until, yolo_time.now(), "--until").isoformat() if args.until else None
-        models = _models(args.model)
-        budget = _budget(args)
-        if args.run:
-            usable = _allowed_workers(vault_root)
-            if any(w.metered for w in usable) and not (budget.get("tokens") or budget.get("usd")):
-                raise HistosError("--run with measured workers needs --budget-tokens or --budget-usd")
-            if args.reviewer_model:
-                _check_reviewer_model(vault_root, args.reviewer_model)
-            roles = {"orchestrator": ["histos"], "builder": [], "reviewer": []}
-        else:
-            if not (args.builder and args.reviewer and args.orchestrator):
-                raise HistosError("without --run, declare --orchestrator, --builder and --reviewer")
-            if not (budget.get("tokens") or budget.get("usd")):
-                raise HistosError("yolo needs --budget-tokens or --budget-usd: without it nothing stops the loop")
-            if not yolo_budget.sources_for(vault_root, config.load(vault_root)):
-                raise HistosError("no token source to measure the budget with (no_token_source)")
-            roles = {"orchestrator": args.orchestrator, "builder": args.builder, "reviewer": args.reviewer}
-        gitops.assert_clean(repo)
-        base = gitops.head(repo)
-    except HistosError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-    _announce_until(until)
-    if not CONFIRM(vault_root):
-        return 1
+def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = False) -> dict:
+    """Every check of a start, and what it needs. A scheduled one runs it twice: when the human
+    confirms and when the time comes."""
+    existing = yolo.load(vault_root)
+    if existing is not None:
+        raise HistosError(f"a yolo session already exists ({existing.status}) -- 'histos yolo resume', "
+                          "or 'histos yolo stop --finish' to close it")
+    if not scheduled and pauses.current() is not None:  # scheduled: you're away, that's the point
+        raise HistosError("a review pause is on -- end it before starting yolo")
+    if args.branch in gitops.PROTECTED:
+        raise HistosError(f"'{args.branch}' can't be the yolo branch")
+    repo = Path(args.repo).resolve()
+    until = yolo_time.parse(args.until, begins, "--until").isoformat() if args.until else None
+    models = _models(args.model)
+    budget = _budget(args)
+    if args.run:
+        usable = _allowed_workers(vault_root)
+        if any(w.metered for w in usable) and not (budget.get("tokens") or budget.get("usd")):
+            raise HistosError("--run with measured workers needs --budget-tokens or --budget-usd")
+        if args.reviewer_model:
+            _check_reviewer_model(vault_root, args.reviewer_model)
+        roles = {"orchestrator": ["histos"], "builder": [], "reviewer": []}
+    else:
+        if not (args.builder and args.reviewer and args.orchestrator):
+            raise HistosError("without --run, declare --orchestrator, --builder and --reviewer")
+        if not (budget.get("tokens") or budget.get("usd")):
+            raise HistosError("yolo needs --budget-tokens or --budget-usd: without it nothing stops the loop")
+        if not yolo_budget.sources_for(vault_root, config.load(vault_root)):
+            raise HistosError("no token source to measure the budget with (no_token_source)")
+        roles = {"orchestrator": args.orchestrator, "builder": args.builder, "reviewer": args.reviewer}
+    gitops.assert_clean(repo)
+    base = gitops.head(repo)
+    return {"repo": repo, "base": base, "models": models, "budget": budget, "roles": roles, "until": until}
 
+
+def _open(vault_root: Path, args, plan: dict, humans: tuple[str, ...], record: dict | None = None) -> dict:
+    """Creates the branch and the session. `record`: the schedule it comes from, if any."""
     state = {
         "version": yolo.FORMAT_VERSION, "session_id": yolo.new_session_id(), "status": yolo.STATUS_RUNNING,
         "stop_reason": None, "started_at": yolo.now(), "started_by": "human", "resumed_at": [],
-        "repo": str(repo), "branch": args.branch, "base_commit": base, "run": bool(args.run),
-        "roles": roles, "models": models, "budget": budget, "cards": {}, "parked": [], "repo_card": None,
-        "push_pending": False, human_only.KEY: list(human_only.patterns(vault_root)),
+        "repo": str(plan["repo"]), "branch": args.branch, "base_commit": plan["base"], "run": bool(args.run),
+        "roles": plan["roles"], "models": plan["models"], "budget": plan["budget"], "cards": {}, "parked": [],
+        "repo_card": None, "push_pending": False,
+        human_only.KEY: list(dict.fromkeys([*humans, *human_only.patterns(vault_root)])),
     }
-    fixed = {k: v for k, v in (("reviewer_model", args.reviewer_model), ("until", until)) if v}
+    fixed = {k: v for k, v in (("reviewer_model", args.reviewer_model), ("until", plan["until"])) if v}
     state.update(fixed)
-    try:
-        gitops.ensure_session_branch(repo, args.branch, base)
-        with lock.vault_lock(vault_root, "yolo start", actor="human"):
-            yolo.save(vault_root, state)
-            events.emit("yolo_started", session=state["session_id"], branch=args.branch, run=bool(args.run),
-                        budget=budget, models=models, **fixed)
-    except HistosError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+    gitops.ensure_session_branch(plan["repo"], args.branch, plan["base"])
+    with lock.vault_lock(vault_root, "yolo start", actor="human"):
+        if record is not None and not yolo_schedule.still_on(vault_root, record):
+            raise yolo_schedule.Cancelled("the scheduled start was cancelled")
+        yolo.save(vault_root, state)
+        events.emit("yolo_started", session=state["session_id"], branch=args.branch, run=bool(args.run),
+                    budget=plan["budget"], models=plan["models"], **fixed)
+    return state
+
+
+def _go(vault_root: Path, args, state: dict) -> int:
     print(f"yolo session {state['session_id']} started on branch '{args.branch}'"
           + (" -- Histos runs it (--run)" if args.run else " -- your agent walks it with 'histos yolo next --as <id>'"))
     if args.run:
@@ -149,11 +152,81 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
     return 0
 
 
+def _start_later(vault_root: Path, args, at: datetime) -> int:
+    """Waits in this terminal and then does a normal start, from the HEAD of that moment."""
+    humans = human_only.patterns(vault_root)  # as confirmed: loosening them meanwhile has no effect
+    with yolo_schedule.awake():
+        try:
+            with yolo_schedule.held(vault_root, at, args.branch) as record:
+                print(f"waiting until {yolo_time.show(at)} -- Ctrl+C or 'histos yolo stop' cancels it", flush=True)
+                try:
+                    yolo_schedule.wait(vault_root, record)
+                    state = _open(vault_root, args, _prepare(vault_root, args, at, scheduled=True), humans, record)
+                except yolo_schedule.Cancelled:
+                    raise
+                except (HistosError, OSError) as e:
+                    yolo_schedule.failed(vault_root, record, str(e))
+                    notify.notify(f"Histos yolo: {vault_root.resolve().name}",
+                                  f"The scheduled start didn't happen: {e}", vault_root=vault_root)
+                    raise
+                yolo_schedule.clear(vault_root)
+        except KeyboardInterrupt:
+            print("cancelled: nothing started")
+            return 1
+        except (HistosError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return _go(vault_root, args, state)
+
+
+def cmd_yolo_start(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    try:
+        now = yolo_time.now()
+        at = yolo_time.parse(args.at, now, "--at") if args.at else None
+        if yolo_schedule.waiting(vault_root):
+            raise HistosError(f"yolo is already {yolo_schedule.describe(vault_root)}")
+        plan = _prepare(vault_root, args, at or now, scheduled=at is not None)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if at is not None:
+        print(f"scheduled start: {yolo_time.show(at)}. This terminal waits for it: closing it cancels the start")
+        if not args.run:
+            print("without --run, this command ends when the session starts and no longer keeps the computer awake")
+    _announce_until(plan["until"])
+    if not CONFIRM(vault_root):
+        return 1
+    if at is not None:
+        return _start_later(vault_root, args, at)
+    try:
+        state = _open(vault_root, args, plan, ())
+        yolo_schedule.clear(vault_root)  # one that failed, or whose terminal was closed
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return _go(vault_root, args, state)
+
+
+def cmd_yolo_wait_start(args: argparse.Namespace) -> int:
+    """Read only: an orchestrator without --run leaves it in the background until its session begins."""
+    try:
+        session_id = yolo_schedule.wait_for_session(_vault_root())
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"yolo session {session_id} started")
+    return 0
+
+
 def cmd_yolo_stop(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     target = None
     try:
         with lock.vault_lock(vault_root, "yolo stop", actor="human"):
+            if yolo.load(vault_root) is None and yolo_schedule.clear(vault_root):
+                print("scheduled start cancelled: nothing will start")
+                return 0
             state = yolo_ops.read_state(vault_root)
             was_running = state["status"] == yolo.STATUS_RUNNING
             if was_running or args.finish:
@@ -213,9 +286,12 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
         session = yolo.load(vault_root)
+        scheduled = yolo_schedule.describe(vault_root) if session is None else None
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if scheduled:
+        print(f"yolo: {scheduled}")
     if session is None:
         last = yolo_summary.last_finished(vault_root)
         if last is None:
@@ -400,5 +476,5 @@ def cmd_yolo(args: argparse.Namespace) -> int:
     from .review import cmd_yolo_review
 
     handlers = {"start": cmd_yolo_start, "stop": cmd_yolo_stop, "status": cmd_yolo_status, "next": cmd_yolo_next,
-                "park": cmd_yolo_park, "resume": cmd_yolo_resume, "review": cmd_yolo_review}
+                "park": cmd_yolo_park, "resume": cmd_yolo_resume, "wait-start": cmd_yolo_wait_start, "review": cmd_yolo_review}
     return handlers[args.yolo_action](args)
