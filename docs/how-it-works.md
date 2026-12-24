@@ -46,7 +46,7 @@ Represented via the canvas edges as a DAG (directed acyclic graph). The agent re
 ## Tiers, models, subagents and evals
 
 - **Tiers** come from heuristic rules in each vault's `histos.config.yaml`: a closed catalog of named conditions (`token_count >= 3000`, `code_blocks_present`, `architecture_terms_present`...), checked `reasoning` → `exec` → `fast`, first match wins, `exec` by default — deterministic and explained rule by rule, never a token prediction. The defaults were calibrated on ~400 real cards; `scripts/calibrate_tiers.py` measures any config against your own vaults.
-- **Models** are proposed by the agent and approved by the human, card by card or a whole queue at once. Tiers are fixed (`fast`, `exec`, `reasoning`); the agent is what changes. For Claude Code, `AGENTS.md` suggests Haiku 5.5 / Sonnet 5.5 / Opus 5.5.
+- **Models** are proposed by the agent and approved by the human, card by card or a whole queue at once. Tiers are fixed (`fast`, `exec`, `reasoning`); the agent is what changes. `AGENTS.md` suggests the smallest, the mid and the strongest current model, without naming versions.
 - **Subagents** get only what `histos context --for-subagent` gives them, propose their draft themselves, and return a short summary to the parent. A parent and its subagents can work at once: every command that changes the vault holds an OS file lock, and every file is written atomically.
 - **Evals** are YAML files in `evals/`, run on every `propose`: `word_count`, `no_placeholders`, `required_headings`, `content_untouched`, each with `only`/`except` card id patterns. They filter obvious junk; the human still reviews everything that passes.
 

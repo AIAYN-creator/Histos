@@ -1,13 +1,13 @@
 """AGENTS.md (and the command reference) only name commands and flags that exist -- if a command is
 renamed, the instructions every agent reads can't silently go stale (doc-entrevista)."""
 import argparse
+import hashlib
 import re
 from importlib import resources
 from pathlib import Path
 
 import pytest
 
-import histos
 from histos.cli import build_parser
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,10 +59,22 @@ def test_the_human_only_commands_are_listed_in_rule_5():
         assert command in rule5
 
 
-def test_agents_md_has_current_version_stamp():
-    match = re.search(r"<!--\s*histos-template-version:\s*([^\s>]+)\s*-->", DOCS["AGENTS.md"])
-    assert match is not None, "AGENTS.md template is missing the histos-template-version stamp"
-    assert match.group(1) == histos.__version__
+# (revision, sha256 of the template without its stamp). When the text changes, raise the stamp in
+# AGENTS.md by one and update both here: that's what makes `doctor` ask vaults to copy it again.
+TEMPLATE = (1, "6ef4ad19e7974c83c8872434ebc9d001191e941ece57bcc9ee2d2095c6b143b1")
+
+
+def test_the_template_revision_goes_up_with_its_text():
+    text = DOCS["AGENTS.md"].replace("\r\n", "\n")
+    stamps = re.findall(r"<!-- histos-template-revision: (\d+) -->", text)
+    assert len(stamps) == 1, "AGENTS.md needs exactly one histos-template-revision stamp"
+    body = re.sub(r"<!-- histos-template-revision: \d+ -->", "", text)
+    assert (int(stamps[0]), hashlib.sha256(body.encode("utf-8")).hexdigest()) == TEMPLATE, \
+        "the template changed: raise its revision and update TEMPLATE"
+
+
+def test_the_template_names_no_model_that_will_go_stale():
+    assert not re.search(r"(?i)\b(haiku|sonnet|opus|fable|gemini|gpt)[ -]?\d", DOCS["AGENTS.md"])
 
 
 def test_agents_md_documents_commit_trailers():
