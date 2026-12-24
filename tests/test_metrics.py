@@ -129,3 +129,16 @@ def test_from_vault_reads_real_vault_without_mutating(initialized_vault, monkeyp
     assert res.total_cards == 1
     assert res.open_cards == 1
     assert res.drift.initial == ["cod-1"]
+
+
+def test_decisions_by_reviewer_model():
+    def decision(event, **data):
+        return {"event": event, "card": "cod-a", "ts": "2026-12-24T10:00:00+01:00", "data": data}
+    log = [decision("approved", reviewer_model="Opus 5.5", reviewer_model_source="requested"),
+           decision("rejected", reviewer_model="Claude Opus 5.5", reviewer_model_source="requested"),
+           decision("approved", reviewer_model="Opus 5.5", reviewer_model_source="declared"),
+           decision("approved", approved_by="human")]  # from before, or yours: not counted
+    data = {"nodes": [{"id": "cod-a", "type": "file", "file": "content/cod-a.md", "color": canvas.BACKLOG}], "edges": []}
+    found = metrics.compute("v", data, {}, [], estimates.Rows([]), log).by_reviewer_model
+    assert [(g.model, g.source, g.approved, g.rejected) for g in found] == [
+        ("Opus 5.5", "declared", 1, 0), ("Opus 5.5", "requested", 1, 1)]

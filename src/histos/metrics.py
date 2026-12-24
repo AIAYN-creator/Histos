@@ -43,6 +43,14 @@ class GroupStats:
 
 
 @dataclass(frozen=True)
+class ReviewerModelStats:
+    model: str
+    source: str  # "requested" or "declared"
+    approved: int
+    rejected: int
+
+
+@dataclass(frozen=True)
 class CriticalDrift:
     initial: list[str]
     final: list[str]
@@ -80,6 +88,18 @@ class ProjectMetrics:
     tokens: tokens.ProjectTokenSummary | None = None
     by_executor: list[GroupStats] = field(default_factory=list)
     by_approver: list[GroupStats] = field(default_factory=list)
+    by_reviewer_model: list[ReviewerModelStats] = field(default_factory=list)
+
+
+def _by_reviewer_model(log_events: list[dict], aliases: dict[str, str] | None) -> list[ReviewerModelStats]:
+    counts: dict[tuple[str, str], list[int]] = {}
+    for e in log_events:
+        d = e.get("data") or {}
+        if e.get("event") in ("approved", "rejected") and d.get("reviewer_model"):
+            key = (estimates.normalize_model(d["reviewer_model"], aliases) or d["reviewer_model"],
+                   str(d.get("reviewer_model_source") or "declared"))
+            counts.setdefault(key, [0, 0])[e["event"] == "rejected"] += 1
+    return [ReviewerModelStats(*key, *n) for key, n in sorted(counts.items())]
 
 
 def _approved_by(meta: dict) -> str:
@@ -361,6 +381,7 @@ def compute(
         by_model=by_model,
         by_executor=by_executor,
         by_approver=by_approver,
+        by_reviewer_model=_by_reviewer_model(log_events, aliases),
         drift=drift,
         pert_open=pert_open,
         pert_critical_expected=cp_expected,
