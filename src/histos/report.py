@@ -36,9 +36,10 @@ class GanttTask:
 
 @dataclass(frozen=True)
 class ReportResult:
-    output: Path
+    output: Path | None  # None: it wasn't written, only `text`
     metrics: metrics.ProjectMetrics
     gantt_tasks: int
+    text: str = ""
 
 
 def _resolve_output(vault_root: Path, output: str | None) -> Path:
@@ -344,7 +345,8 @@ def render_markdown(
 
 def write_report(vault_root: Path, *, output: str | None = None, include_archived: bool = False,
                  include_outliers: bool = False) -> ReportResult:
-    target = _resolve_output(vault_root, output)
+    """`output` "-" writes no file: the text comes back in the result."""
+    target = None if output == "-" else _resolve_output(vault_root, output)
     proj_metrics = metrics.from_vault(vault_root, include_archived=include_archived, include_outliers=include_outliers)
     data = canvas.load(vault_root)
     if include_archived:
@@ -352,6 +354,7 @@ def write_report(vault_root: Path, *, output: str | None = None, include_archive
     card_ids = {c["id"] for c in canvas.cards(data)}
     tasks = extract_gantt_tasks(events.read(vault_root), card_ids=card_ids)
     text = render_markdown(proj_metrics, tasks)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(target, text)
-    return ReportResult(output=target, metrics=proj_metrics, gantt_tasks=len(tasks))
+    if target is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(target, text)
+    return ReportResult(output=target, metrics=proj_metrics, gantt_tasks=len(tasks), text=text)

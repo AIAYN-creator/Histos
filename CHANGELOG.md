@@ -21,6 +21,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **A local model is given the files it needs**: the ones the card names and the ones its dependencies changed, up to `max_context_tokens`. What doesn't fit is left out whole, and the prompt says so.
 - **A builder is told why its previous attempt was refused.**
 - **Your tests decide, with `oracle.command`**: in `yolo start --run`, a code card is only proposed if they pass, and a worker that changes files outside `oracle.writable` loses the attempt. Without `oracle` in the config, nothing changes.
+- **`histos report --stdout`** prints the report and writes no file.
 - **`card_types`** in `workers.json`: which cards a worker takes. A local model gets only `cod-` unless you say otherwise.
 
 ### Changed
