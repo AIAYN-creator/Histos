@@ -19,6 +19,7 @@ from typing import Callable, Iterable, Protocol, runtime_checkable
 
 from . import config, events, history
 from .errors import HistosError
+from .fsutil import long_path
 
 CLAUDE_DIR_ENV = "HISTOS_CLAUDE_DIR"
 TOKEN_LOGS_ENV = "HISTOS_TOKEN_LOGS"
@@ -101,6 +102,10 @@ _BEDROCK_SUFFIX_RE = re.compile(r"-v\d+:\d+$")
 _PROVIDER_PREFIX_RE = re.compile(r"^(?:(?:us|eu|global)\.)?anthropic\.")
 
 
+def _total(record: UsageRecord) -> int:
+    return record.input_tokens + record.output_tokens + record.cache_creation_tokens + record.cache_read_tokens
+
+
 def _parse_ts(value) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -159,7 +164,8 @@ class ClaudeCodeSource:
         else:
             base = Path.home() / ".claude"
         target = base / "projects" if (base / "projects").is_dir() else base
-        return target if target.is_dir() else None
+        # A subagent's transcript in a deeply nested project easily passes Windows' 260 characters.
+        return long_path(target) if target.is_dir() else None
 
     def _jsonl_files(self) -> list[Path]:
         target = self._projects_dir()
@@ -177,7 +183,12 @@ class ClaudeCodeSource:
         return kept
 
     def read_records(self) -> list[UsageRecord]:
+        """One record per answer. Claude Code writes a line for each block of an answer (text, tool
+        call...) and repeats the same `message.id` and usage on all of them, and a resumed session
+        copies earlier messages to another file. Lines that differ are the answer still being
+        written: the one with most tokens is the complete one."""
         records: list[UsageRecord] = []
+        position: dict[str, int] = {}  # message id -> where its record is
         for path in self._jsonl_files():
             try:
                 with path.open("r", encoding="utf-8", errors="replace") as fh:
@@ -207,18 +218,24 @@ class ClaudeCodeSource:
                         raw_sid = obj.get("sessionId")
                         session_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
                         inp, out, cw, cr = counts
-                        records.append(
-                            UsageRecord(
-                                ts=ts,
-                                provider="claude_code",
-                                model=model,
-                                session_id=session_id,
-                                input_tokens=inp,
-                                output_tokens=out,
-                                cache_creation_tokens=cw,
-                                cache_read_tokens=cr,
-                            )
+                        record = UsageRecord(
+                            ts=ts,
+                            provider="claude_code",
+                            model=model,
+                            session_id=session_id,
+                            input_tokens=inp,
+                            output_tokens=out,
+                            cache_creation_tokens=cw,
+                            cache_read_tokens=cr,
                         )
+                        message_id = msg.get("id")
+                        if not isinstance(message_id, str) or not message_id:
+                            records.append(record)
+                        elif message_id not in position:
+                            position[message_id] = len(records)
+                            records.append(record)
+                        elif sum(counts) > _total(records[position[message_id]]):
+                            records[position[message_id]] = record
             except OSError:
                 continue
         return records

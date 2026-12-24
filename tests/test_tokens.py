@@ -362,3 +362,72 @@ def test_status_and_report_integration_with_transcripts(tmp_path, monkeypatch, c
 
     # Read-only guarantee: transcript file untouched
     assert transcript.read_text(encoding="utf-8") == raw_transcript
+
+
+# ---- one record per answer (cod-tokens-repetidos) ----
+
+def _answer(message_id: str | None, inp: int, out: int = 0, *, session: str = "s1",
+            ts: str = "2026-11-25T10:01:00Z") -> str:
+    line = json.loads(_claude_line(ts, session_id=session, model="claude-sonnet-4-5", inp=inp, out=out))
+    if message_id is not None:
+        line["message"]["id"] = message_id
+    return json.dumps(line)
+
+
+def _projects(tmp_path, monkeypatch, **files) -> tokens.ClaudeCodeSource:
+    proj = tmp_path / "claude" / "projects" / "p"
+    proj.mkdir(parents=True)
+    for name, lines in files.items():
+        (proj / f"{name}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setenv(tokens.CLAUDE_DIR_ENV, str(tmp_path / "claude"))
+    return tokens.ClaudeCodeSource()
+
+
+def _inputs(source) -> list[int]:
+    return [r.input_tokens for r in source.read_records()]
+
+
+def test_an_answer_written_on_several_lines_counts_once(tmp_path, monkeypatch):
+    src = _projects(tmp_path, monkeypatch, a=[_answer("m1", 100)] * 3 + [_answer("m2", 7)])
+    assert _inputs(src) == [100, 7]
+
+
+def test_when_the_lines_of_an_answer_differ_the_largest_counts(tmp_path, monkeypatch):
+    src = _projects(tmp_path, monkeypatch, a=[_answer("m1", 100, 1), _answer("m1", 100, 50), _answer("m1", 100, 9)])
+    assert [r.output_tokens for r in src.read_records()] == [50]
+
+
+def test_an_answer_copied_to_a_resumed_session_counts_once(tmp_path, monkeypatch):
+    src = _projects(tmp_path, monkeypatch, a=[_answer("m1", 100)],
+                    b=[_answer("m1", 100, session="s2"), _answer("m2", 5, session="s2")])
+    assert _inputs(src) == [100, 5]
+
+
+def test_lines_without_a_message_id_all_count(tmp_path, monkeypatch):
+    src = _projects(tmp_path, monkeypatch, a=[_answer(None, 100)] * 2 + [_answer("", 3)] * 2)
+    assert _inputs(src) == [100, 100, 3, 3]
+
+
+def test_the_yolo_budget_and_the_card_count_an_answer_once(initialized_vault, tmp_path, monkeypatch):
+    from histos import yolo_budget
+    src = _projects(tmp_path, monkeypatch, a=[_answer("m1", 600)] * 3)
+    usage = yolo_budget.measure(initialized_vault, "2026-11-25T10:00:00+00:00", [src])
+    assert usage.tokens == 600
+    window = tokens._WorkingWindow("cod-1", datetime(2026, 11, 25, 10, 0, tzinfo=timezone.utc),
+                                   datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc), "parent")
+    summary = tokens.attribute_records(src.read_records(), [window])
+    assert summary.cards["cod-1"].total_tokens == 600 and summary.total_records == 1
+
+
+def test_a_transcript_past_260_characters_is_read(tmp_path, monkeypatch):
+    from histos.fsutil import long_path
+    folder = tmp_path / "claude" / "projects" / ("p" * 120) / ("s" * 120) / "subagents"
+    long_path(folder).mkdir(parents=True)
+    target = long_path(folder / "agent-1.jsonl")
+    assert len(str(folder)) > 260
+    target.write_text(_answer("m1", 42) + "\n", encoding="utf-8")
+    monkeypatch.setenv(tokens.CLAUDE_DIR_ENV, str(tmp_path / "claude"))
+    assert _inputs(tokens.ClaudeCodeSource()) == [42]
+    seen = []
+    assert _inputs(tokens.ClaudeCodeSource(project_filter=lambda name: seen.append(name) or True)) == [42]
+    assert seen == ["p" * 120]
