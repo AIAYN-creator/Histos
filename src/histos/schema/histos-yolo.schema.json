@@ -211,6 +211,20 @@
       "description": "The config's human_only patterns when the session started. They hold until it ends, whatever the file says later.",
       "items": { "type": "string" }
     },
+    "reviewer_model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The model the human fixed for the reviewers (yolo start --reviewer-model)."
+    },
+    "identity_models": {
+      "type": "object",
+      "description": "With --run: the model of each execution, and how it's known.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["model", "source"],
+        "properties": { "model": { "type": "string" }, "source": { "enum": ["requested", "declared"] } }
+      }
+    },
     "claude_sessions": {
       "type": "array",
       "description": "Without --run: the Claude Code sessions its identities worked from. The budget counts them whatever folder they were opened in.",

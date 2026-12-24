@@ -25,13 +25,18 @@
           "type": "array",
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
-          "description": "An argument list, never a shell line. The first item is the executable."
+          "description": "An argument list, never a shell line. The first item is the executable. {model} is replaced by the id, from model_ids, of the model Histos wants."
         },
         "models": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
+        },
+        "model_ids": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "Needed when the command uses {model}: for each entry of models, the name its CLI understands."
         },
         "max_concurrency": { "type": "integer", "minimum": 1 },
         "timeout_sec": { "type": "integer", "minimum": 1 },

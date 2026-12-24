@@ -82,9 +82,11 @@ histos yolo start --repo ../app --budget-tokens 2000000 --run [--model reasoning
                                                         # the branch 'yolo', never main: builds, has another model
                                                         # review, integrates with trailers, pushes; stops at the
                                                         # budget. Without --run, declare --orchestrator, --builder
-                                                        # and --reviewer and your agent walks it with 'yolo next'
+                                                        # and --reviewer and your agent walks it with 'yolo next'.
+                                                        # --reviewer-model "Opus 5.5" fixes who reviews
 histos yolo stop [--finish]                             # stops it (no terminal needed); --finish closes it for good
-histos yolo resume [--budget-tokens N]                  # (needs a terminal) picks a stopped or cut session up:
+histos yolo resume [--budget-tokens N] [--reviewer-model M]
+                                                        # (needs a terminal) picks a stopped or cut session up:
                                                         # never discards uncommitted work, hands cards to a fresh
                                                         # builder, retries a pending push
 histos archive [ID...] [--all-done] [--name archive.canvas] [--dry-run]

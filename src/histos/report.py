@@ -232,6 +232,18 @@ def render_markdown(
             lines.append(f"| {g.key} | {g.approved} | {g.rejections} | {rate} | {att} |")
         lines.append("")
 
+    if m.by_reviewer_model:
+        lines += [
+            "### By Reviewer Model",
+            "",
+            "Decisions by yolo reviewers. *Requested*: Histos named the model in the worker's command. *Declared*: only the configuration says so. Neither is proof of which model answered.",
+            "",
+            "| Reviewer model | How it's known | Approved | Rejected |",
+            "|---|---|---|---|",
+        ]
+        lines += [f"| {g.model} | {g.source} | {g.approved} | {g.rejected} |" for g in m.by_reviewer_model]
+        lines.append("")
+
     lines += [
         "## 4. Critical Path Drift",
         "",

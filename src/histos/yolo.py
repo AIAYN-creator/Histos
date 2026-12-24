@@ -191,6 +191,15 @@ def parked_ids(state: dict) -> set[str]:
     return {p["card"] for p in state.get("parked") or []}
 
 
+def reviewer_model(state: dict, identity: str) -> dict:
+    """For the approved/rejected event: the reviewer's model and how it's known, or nothing. It
+    comes from the state, never from what the reviewer says."""
+    known = (state.get("identity_models") or {}).get(identity)
+    if known is None and not state.get("run") and state.get("reviewer_model"):
+        known = {"model": state["reviewer_model"], "source": "declared"}
+    return {"reviewer_model": known["model"], "reviewer_model_source": known["source"]} if known else {}
+
+
 def next_identity(state: dict, worker: str, role: str) -> str:
     """<worker>:build:<n> or <worker>:review:<n>, added to the role: one identity per execution."""
     kind = {"builder": "build", "reviewer": "review"}[role]

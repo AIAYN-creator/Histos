@@ -298,6 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--budget-tokens", type=int, default=None, help="stop after this many tokens")
     g.add_argument("--budget-usd", type=float, default=None, help="stop after this cost (needs token_pricing)")
     g.add_argument("--reserve-pct", type=float, default=None, help="stop taking new cards at this %% left (default 10)")
+    g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="the model that reviews every card")
     g.add_argument("--run", action="store_true", help="Histos runs the loop itself with the workers in ~/.histos/workers.json")
     g.add_argument("--orchestrator", action="append", default=[], metavar="ID", help="without --run: the orchestrator identity")
     g.add_argument("--builder", action="append", default=[], metavar="ID", help="without --run: a builder identity; repeatable")
@@ -319,6 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = yolo_sub.add_parser("resume", help="(human, needs a terminal) pick a stopped or cut session up again")
     g.add_argument("--budget-tokens", type=int, default=None, help="raise the token budget")
     g.add_argument("--budget-usd", type=float, default=None, help="raise the USD budget")
+    g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="change the model that reviews")
     p.set_defaults(func=cmd_yolo)
 
     p = sub.add_parser(

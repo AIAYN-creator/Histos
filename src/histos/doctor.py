@@ -262,6 +262,8 @@ def _check_workers(vault_root: Path) -> Finding:
     for w in registry.workers:
         if w.name not in allowed:
             notes.append(f"{w.name} isn't in this vault's executors.allowed (it won't run here)")
+        if not w.fixed_model:
+            notes.append(f"{w.name} declares several models but its command doesn't say which: use {{model}} and model_ids")
         if not w.metered and any(m in pricing for m in w.models):
             notes.append(f"{w.name} is unmetered but serves a model with a price in token_pricing")
     summary = ", ".join(f"{w.name} ({'metered' if w.metered else 'unmetered'})" for w in registry.workers)

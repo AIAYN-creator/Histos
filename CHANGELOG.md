@@ -7,6 +7,8 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 ### Added
 
 - **Cards only you approve** (`human_only.py`): `human_only: ["dec-*"]` in `histos.config.yaml`. Yolo builds them, but no agent reviewer can approve or reject one: the proposal waits for you and the session goes on. Loosening the setting halfway through a session has no effect until the next one.
+- **`yolo start --reviewer-model "Opus 5.5"`** fixes the model that reviews; `yolo resume` can change it. Each agent decision records it, and `report` shows it, as `requested` or only `declared`.
+- **`{model}` in a worker's command** (`workers.json`, with `model_ids`): Histos tells the CLI which model to use, for building and for reviewing. Until now a worker with several models ran its command as it was, and nobody knew which one worked. `doctor` points those out. Existing files keep working.
 
 ### Changed
 
