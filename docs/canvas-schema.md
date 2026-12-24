@@ -149,7 +149,7 @@ tiers:
   - name: fast
     match: all
     heuristics: ["token_count < 300", "dependency_count <= 1", "no_code_blocks",
-                 "not file_operations_mentioned"]
+                 "not file_operations_mentioned", "done_when_items <= 4"]
 terms:                       # optional: words added to the built-in lists
   architecture: ["ontology"]
 evals:
@@ -206,6 +206,7 @@ method -> fast
 | `word_count` | measure | words | full context |
 | `dependency_count` | measure | direct and implied dependencies | — |
 | `source_count` | measure | registered sources | — |
+| `done_when_items` | measure (v4.0.3) | things the `done_when` asks for: pieces between semicolons, line breaks or full stops, of three words or more | the card's `done_when` |
 | `code_blocks_present` | yes/no | a fenced or indented code block | full context |
 | `math_symbols_present` | yes/no | `$...$`, `\frac`, `∑`, `≤` and the like | full context |
 | `file_operations_mentioned` | yes/no | file terms (folder, path, `.csv`, `.py`...) | card text |
