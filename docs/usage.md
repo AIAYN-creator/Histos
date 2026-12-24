@@ -312,6 +312,10 @@ In a real terminal: it asks you to type the vault's name, so no agent can start 
 
 `--until 07:00` is a time limit: the first 07:00 after the session starts, or `"2026-12-25 07:00"`. Past it no new card is handed out, and once nothing is under way the session stops (`deadline`); `histos yolo resume` needs a new `--until`, or `--no-until`. **It isn't when everything ends:** a card under way may still need its three attempts, its reviews and its corrections, and that can take hours.
 
+`--at 23:30` starts later. You confirm now, and **this terminal waits**: closing it, Ctrl+C or `histos yolo stop` cancels it. Until then there is no session, so nothing can be approved, and `histos yolo status` says what's scheduled. At that time every check runs again and the session starts from the repository as it is then; if something fails (uncommitted changes, for example), it doesn't start and you get a notification. A review pause doesn't stop it. On Windows it keeps the computer from sleeping while it waits, but not if you close the lid; if it wakes up more than 30 minutes late, it doesn't start.
+
+Without `--run`, open your agent first and have it run `histos yolo wait-start` in the background: it blocks until the session starts, without spending tokens on asking. The waiting terminal's command ends there, and from then on nothing keeps the computer awake.
+
 ### 4. Follow it, stop it, pick it up
 
 - `histos yolo status`, from any terminal: cards, budget, branch, what's running right now. Once the session has stopped, its summary: why it stopped, time running, tokens, cards approved and parked, rejections and what's left. It keeps showing the last session until you start another.

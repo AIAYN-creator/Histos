@@ -49,6 +49,8 @@ histos yolo review cap1 --reviewer r1 --reject --feedback "..."
                                                         # hand, or for a rejection without feedback
 histos yolo next --as b1                                # (v4.0, yolo without --run) the one next action for
                                                         # you: build <card>, review <card>, wait or stop <reason>
+histos yolo wait-start                                  # (yolo without --run) blocks until a session scheduled
+                                                        # with --at starts; fails if it's cancelled
 histos yolo park cap1 --as b1 --reason "..."            # (builder) sets your card aside for the human, e.g. it
                                                         # needs PROJECT.md or a protected file
 histos yolo status                                      # the session: cards, budget, branch, what's running; once it's over, the last one's summary
@@ -84,8 +86,10 @@ histos yolo start --repo ../app --budget-tokens 2000000 --run [--model reasoning
                                                         # budget. Without --run, declare --orchestrator, --builder
                                                         # and --reviewer and your agent walks it with 'yolo next'.
                                                         # --reviewer-model "Opus 5.5" fixes who reviews;
-                                                        # --until 07:00 hands out no new card after that time
-histos yolo stop [--finish]                             # stops it (no terminal needed); --finish closes it for good
+                                                        # --until 07:00 hands out no new card after that time;
+                                                        # --at 23:30 starts later: this terminal waits
+histos yolo stop [--finish]                             # stops it, or cancels a scheduled start (no terminal
+                                                        # needed); --finish closes it for good
 histos yolo resume [--budget-tokens N] [--reviewer-model M]
                   [--until HH:MM | --no-until]
                                                         # (needs a terminal) picks a stopped or cut session up:
