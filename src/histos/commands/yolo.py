@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, operations, pauses, workers, yolo, yolo_budget, yolo_next, yolo_ops, yolo_summary
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, operations, pauses, workers, yolo, yolo_budget, yolo_next, yolo_ops, yolo_summary, yolo_time
 from ..errors import HistosError
 from ._shared import _vault_root
 
@@ -69,6 +69,13 @@ def _allowed_workers(vault_root: Path) -> list[workers.Worker]:
     return usable
 
 
+def _announce_until(until: str | None) -> None:
+    """Before confirming: the full date, and what the limit is not."""
+    if until:
+        at = yolo_time.show(events.parse_ts(until))
+        print(f"time limit: no new cards after {at}; cards under way may run longer")
+
+
 def _check_reviewer_model(vault_root: Path, model: str) -> None:
     """With --run: someone must be able to review with it, or no card would ever be reviewed."""
     cfg = config.load(vault_root)
@@ -89,6 +96,7 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
         if args.branch in gitops.PROTECTED:
             raise HistosError(f"'{args.branch}' can't be the yolo branch")
         repo = Path(args.repo).resolve()
+        until = yolo_time.parse(args.until, yolo_time.now(), "--until").isoformat() if args.until else None
         models = _models(args.model)
         budget = _budget(args)
         if args.run:
@@ -111,6 +119,7 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    _announce_until(until)
     if not CONFIRM(vault_root):
         return 1
 
@@ -121,7 +130,7 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
         "roles": roles, "models": models, "budget": budget, "cards": {}, "parked": [], "repo_card": None,
         "push_pending": False, human_only.KEY: list(human_only.patterns(vault_root)),
     }
-    fixed = {"reviewer_model": args.reviewer_model} if args.reviewer_model else {}
+    fixed = {k: v for k, v in (("reviewer_model", args.reviewer_model), ("until", until)) if v}
     state.update(fixed)
     try:
         gitops.ensure_session_branch(repo, args.branch, base)
@@ -238,6 +247,10 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
     for role in yolo.ROLES:
         if s["roles"].get(role):
             print(f"  {role}: {', '.join(s['roles'][role])}")
+    if s.get("until") and s["status"] == yolo.STATUS_RUNNING:
+        at = yolo_time.show(events.parse_ts(s["until"]))
+        print(f"  time limit reached ({at}): finishing what's under way" if yolo_time.passed(s)
+              else f"  time limit: no new cards after {at}")
     if s.get("reviewer_model"):
         print(f"  reviewer model: {s['reviewer_model']}")
     if s.get("repo_card"):
@@ -315,6 +328,12 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
             raise HistosError(f"{repo} has uncommitted changes on '{gitops.current_branch(repo)}' -- "
                               "nothing was discarded: look at them, commit or stash, then resume")
         gitops.guard(repo, state["branch"], set(state.get("cards") or {}))
+        until = None if args.no_until else state.get("until")
+        if args.until:
+            until = yolo_time.parse(args.until, yolo_time.now(), "--until").isoformat()
+        elif yolo_time.passed({"until": until}):
+            raise HistosError(f"the time limit has passed ({yolo_time.show(events.parse_ts(until))}) -- "
+                              "resume with a new one (--until) or without it (--no-until)")
         reviewer_model = args.reviewer_model or state.get("reviewer_model")
         if state.get("run"):
             _allowed_workers(vault_root)
@@ -323,6 +342,7 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    _announce_until(until)
     if not CONFIRM(vault_root):
         return 1
 
@@ -331,8 +351,8 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
             state = yolo_ops.read_state(vault_root)
             state["budget"] = _budget(args, state.get("budget"))
             state["status"], state["stop_reason"] = yolo.STATUS_RUNNING, None
-            if reviewer_model:
-                state["reviewer_model"] = reviewer_model
+            state.pop("until", None)
+            state.update({k: v for k, v in (("reviewer_model", reviewer_model), ("until", until)) if v})
             for key in ("ended_at", "left", "usage"):  # what the stop recorded
                 state.pop(key, None)
             state.setdefault("resumed_at", []).append(yolo.now())

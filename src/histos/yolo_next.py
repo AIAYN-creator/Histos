@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import canvas, contract, critical, events, frontmatter, gitops, human_only, operations, private, yolo, yolo_budget
+from . import canvas, contract, critical, events, frontmatter, gitops, human_only, operations, private, yolo, yolo_budget, yolo_time
 from .errors import HistosError
 from .hostqueue import uses_repo
 
@@ -122,6 +122,9 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     order = _ordered(vault_root, data)
     color = {c["id"]: c["color"] for c in canvas.cards(data)}
 
+    # The reserve and the time limit are one rule: no new cards, and what's under way finishes.
+    closing = "budget" if budget == yolo_budget.RESERVE else yolo.DEADLINE if yolo_time.passed(state) else None
+
     if can_review:
         for card_id in order:
             if card_id in mine and card_id not in busy and card_id not in parked \
@@ -142,16 +145,21 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
         for card_id in order:
             if color.get(card_id) != canvas.BACKLOG or card_id in busy or card_id in parked:
                 continue
-            if budget == yolo_budget.RESERVE and card_id not in mine:
-                continue  # in the reserve only what's under way (e.g. a rejected card) goes on
+            if closing and card_id not in mine:
+                continue  # only what's under way (e.g. a rejected card) goes on
             if uses_repo(card_id) and owner and owner != card_id:
                 continue  # one code card owns the working tree until it's integrated or parked
             return Action(BUILD, card_id)
 
     outstanding = busy or any(color.get(c) in (canvas.IN_PROGRESS, canvas.PENDING_REVIEW)
                               for c in mine if c not in parked)
-    if outstanding or (budget == yolo_budget.RESERVE and not as_identity and _any_backlog(color, parked)):
-        return Action(WAIT) if outstanding else Action(STOP, reason="budget")
+    if outstanding:
+        return Action(WAIT)
+    if closing and _any_backlog(color, parked):
+        # A card of the session back in Backlog (a rejection) still has to be built: whoever asks
+        # and can't build it waits for the one who can.
+        under_way = as_identity and any(color.get(c) == canvas.BACKLOG for c in mine if c not in parked)
+        return Action(WAIT) if under_way else Action(STOP, reason=closing)
     if as_identity and _any_backlog(color, parked):
         return Action(WAIT)
     done = all(c == canvas.APPROVED for c in color.values())
