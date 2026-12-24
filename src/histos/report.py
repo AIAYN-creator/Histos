@@ -172,6 +172,17 @@ def render_markdown(
     else:
         lines.append("No closed cards with accuracy data yet.")
 
+    if m.excluded:
+        lines += [
+            "",
+            "**Left out of the medians, percentiles and estimates** (they do count in the project's totals; "
+            "`--include-outliers` puts them back):",
+            "",
+            "| Card | Estimated (agent) | Actual (agent) | Why |",
+            "|---|---|---|---|",
+        ]
+        lines += [f"| {e.sample.card} | {_fmt(e.estimated_hours)} | {_fmt(e.real_hours)} | {e.reason} |" for e in m.excluded]
+
     lines += ["", "## 3. Rejections & Eval Attempts", ""]
     if m.by_tier:
         lines += [
@@ -331,9 +342,10 @@ def render_markdown(
     return "\n".join(lines).rstrip() + "\n"
 
 
-def write_report(vault_root: Path, *, output: str | None = None, include_archived: bool = False) -> ReportResult:
+def write_report(vault_root: Path, *, output: str | None = None, include_archived: bool = False,
+                 include_outliers: bool = False) -> ReportResult:
     target = _resolve_output(vault_root, output)
-    proj_metrics = metrics.from_vault(vault_root, include_archived=include_archived)
+    proj_metrics = metrics.from_vault(vault_root, include_archived=include_archived, include_outliers=include_outliers)
     data = canvas.load(vault_root)
     if include_archived:
         data = metrics._merge_archived_canvas(vault_root, data)

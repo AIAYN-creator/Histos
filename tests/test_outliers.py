@@ -68,3 +68,37 @@ def vault(initialized_vault, monkeypatch):
     monkeypatch.setattr(history, "read_all", lambda *a, **k: (list(data), {here: [s.card for s in data]}))
     monkeypatch.setattr(history, "vault_samples", lambda *a, **k: list(data))
     return initialized_vault
+
+
+def test_estimate_and_report_list_it_and_the_option_puts_it_back(vault, monkeypatch, capsys):
+    log = events.log_path(vault).read_bytes()
+    capsys.readouterr()
+    assert run(monkeypatch, vault, "estimate", "--coverage") == 0
+    out = capsys.readouterr().out
+    assert "Left out of the estimates (1;" in out and "cod-night: the agent took 60.00 h, estimated 1.00 h -- 60 times" in out
+    assert "History: 26 closed cards" in out
+    assert run(monkeypatch, vault, "estimate", "--coverage", "--include-outliers") == 0
+    assert "Left out" not in capsys.readouterr().out
+
+    def report(*options):
+        assert run(monkeypatch, vault, "report", *options) == 0
+        return (vault / "REPORT.md").read_text(encoding="utf-8")
+    without, all_in = report(), report("--include-outliers")
+    assert "| cod-night |" in without and "60 times its estimate" in without and "60 times" not in all_in
+    total = sum(s.agent_hours for s in cards(25)) + 60
+    assert operations.coverage().samples and round(total, 4) == round(sum(
+        s.agent_hours for s in history.vault_samples(vault)), 4)
+    from histos import metrics
+    assert metrics.from_vault(vault).total_agent_hours == metrics.from_vault(vault, include_outliers=True).total_agent_hours
+    assert events.log_path(vault).read_bytes() == log
+
+
+def test_the_medians_and_percentiles_do_not_see_it():
+    data = [dataclasses.replace(s, tier="exec") for s in cards(25)[-5:]]
+    everything = cards(25) + [night(card=f"n{n}") for n in range(3)]
+    kept, out = estimates.typical(everything)
+    assert len(out) == 3 and data
+    groups = estimates.review_groups(None)
+    with_them = estimates.estimate(estimates.typed(everything, {}), groups, estimates.agent_value)
+    without = estimates.estimate(estimates.typed(kept, {}), groups, estimates.agent_value)
+    assert without.p80 <= 2 and without.median <= with_them.median and without.n <= with_them.n

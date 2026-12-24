@@ -194,6 +194,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--coverage", action="store_true",
         help="per group: closed cards, and whether there are enough to estimate; open cards with an estimate now",
     )
+    p.add_argument("--include-outliers", action="store_true",
+                   help="also count the closed cards left out for being too far from their estimate")
     p.set_defaults(func=cmd_estimate)
 
     p = sub.add_parser(
@@ -202,6 +204,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--output", default=None, help="output file relative to the vault (default: REPORT.md)")
     p.add_argument("--include-archived", action="store_true", help="include cards moved to archive canvases")
+    p.add_argument("--include-outliers", action="store_true",
+                   help="also count the closed cards left out for being too far from their estimate")
     p.set_defaults(func=cmd_report)
 
     p = sub.add_parser(

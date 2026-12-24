@@ -268,7 +268,7 @@ def refresh_estimates(vault_root: Path, data: dict, *, aliases: dict[str, str] |
         found, card_ids = history.read_all()
     except (OSError, ValueError, KeyError):
         found, card_ids = [], {}  # no history is never an error: every card just has no data
-    rows = estimates.typed(found, card_ids)
+    rows = estimates.typed(estimates.typical(found)[0], card_ids)
 
     result = {}
     for card, md_path, meta, body, card_estimate in estimate_open_cards(vault_root, data, rows, aliases=aliases):
@@ -330,13 +330,15 @@ class Coverage:
     open_with_agent: int = 0
     open_with_review: int = 0
     outliers: list[history.Sample] = field(default_factory=list)
+    excluded: list[estimates.Excluded] = field(default_factory=list)  # in `samples`, but in no estimate
     models: list[tuple[str, int]] = field(default_factory=list)
     executors: list[tuple[str, int]] = field(default_factory=list)
     human: list[history.HumanTask] = field(default_factory=list)  # closed with `done`; no estimate uses them
 
 
 @history.snapshot()  # one read of the logs, for the agents' cards and the human's
-def coverage(home: Optional[Path] = None, *, aliases: dict[str, str] | None = None) -> Coverage:
+def coverage(home: Optional[Path] = None, *, aliases: dict[str, str] | None = None,
+             include_outliers: bool = False) -> Coverage:
     """Read-only: how many closed cards each estimate group has, and how many open cards of ALL the
     registered vaults would get an estimate right now. Takes no lock and writes nothing. Vaults
     whose canvas can't be read are left out of the open-card count."""
@@ -349,10 +351,11 @@ def coverage(home: Optional[Path] = None, *, aliases: dict[str, str] | None = No
             aliases = None
     skipped: list[str] = []
     found, card_ids = history.read_all(home, skipped)
-    rows = estimates.typed(found, card_ids)
+    kept, excluded = (found, []) if include_outliers else estimates.typical(found)
+    rows = estimates.typed(kept, card_ids)
     report = Coverage(samples=found, skipped=skipped, vault_names=history.vault_names(home),
                       agent=estimates.agent_coverage(rows), review=estimates.review_coverage(rows),
-                      outliers=estimates.outliers(found),
+                      outliers=estimates.outliers(found), excluded=excluded,
                       models=estimates.agent_model_coverage(rows, aliases=aliases),
                       executors=estimates.agent_executor_coverage(rows), human=history.read_human(home))
     seen: set[Path] = set()
