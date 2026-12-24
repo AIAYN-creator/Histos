@@ -46,6 +46,7 @@
       "enum": [
         null,
         "budget",
+        "deadline",
         "human",
         "backlog_empty",
         "waiting_for_human",
@@ -224,6 +225,10 @@
         "required": ["model", "source"],
         "properties": { "model": { "type": "string" }, "source": { "enum": ["requested", "declared"] } }
       }
+    },
+    "until": {
+      "type": "string",
+      "description": "The time limit (yolo start --until), with its date and zone: past it no new card is handed out, and what's under way finishes."
     },
     "claude_sessions": {
       "type": "array",

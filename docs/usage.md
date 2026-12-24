@@ -310,6 +310,8 @@ In a real terminal: it asks you to type the vault's name, so no agent can start 
 
 `--reviewer-model "Opus 5.5"` fixes the model that reviews. With `--run`, only workers that can be asked for that model review: those with `{model}` in their command ([canvas-schema.md](canvas-schema.md)) or with a single model. Without `--run`, `yolo next` tells the orchestrator which one to use, and it's up to the orchestrator to do it. Each decision records the model and whether Histos requested it or it was only declared.
 
+`--until 07:00` is a time limit: the first 07:00 after the session starts, or `"2026-12-25 07:00"`. Past it no new card is handed out, and once nothing is under way the session stops (`deadline`); `histos yolo resume` needs a new `--until`, or `--no-until`. **It isn't when everything ends:** a card under way may still need its three attempts, its reviews and its corrections, and that can take hours.
+
 ### 4. Follow it, stop it, pick it up
 
 - `histos yolo status`, from any terminal: cards, budget, branch, what's running right now. Once the session has stopped, its summary: why it stopped, time running, tokens, cards approved and parked, rejections and what's left. It keeps showing the last session until you start another.

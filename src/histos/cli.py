@@ -299,6 +299,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--budget-usd", type=float, default=None, help="stop after this cost (needs token_pricing)")
     g.add_argument("--reserve-pct", type=float, default=None, help="stop taking new cards at this %% left (default 10)")
     g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="the model that reviews every card")
+    g.add_argument("--until", default=None, metavar="HH:MM",
+                   help='no new cards after this time, the first one after the start (or "YYYY-MM-DD HH:MM")')
     g.add_argument("--run", action="store_true", help="Histos runs the loop itself with the workers in ~/.histos/workers.json")
     g.add_argument("--orchestrator", action="append", default=[], metavar="ID", help="without --run: the orchestrator identity")
     g.add_argument("--builder", action="append", default=[], metavar="ID", help="without --run: a builder identity; repeatable")
@@ -321,6 +323,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--budget-tokens", type=int, default=None, help="raise the token budget")
     g.add_argument("--budget-usd", type=float, default=None, help="raise the USD budget")
     g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="change the model that reviews")
+    limit = g.add_mutually_exclusive_group()
+    limit.add_argument("--until", default=None, metavar="HH:MM", help="a new time limit")
+    limit.add_argument("--no-until", action="store_true", help="go on without a time limit")
     p.set_defaults(func=cmd_yolo)
 
     p = sub.add_parser(

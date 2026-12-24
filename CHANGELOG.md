@@ -9,6 +9,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **Cards only you approve** (`human_only.py`): `human_only: ["dec-*"]` in `histos.config.yaml`. Yolo builds them, but no agent reviewer can approve or reject one: the proposal waits for you and the session goes on. Loosening the setting halfway through a session has no effect until the next one.
 - **`yolo start --reviewer-model "Opus 5.5"`** fixes the model that reviews; `yolo resume` can change it. Each agent decision records it, and `report` shows it, as `requested` or only `declared`.
 - **`{model}` in a worker's command** (`workers.json`, with `model_ids`): Histos tells the CLI which model to use, for building and for reviewing. Until now a worker with several models ran its command as it was, and nobody knew which one worked. `doctor` points those out. Existing files keep working.
+- **`yolo start --until 07:00`**: past that time no new card is handed out, what's under way finishes, and the session stops with `deadline`. `yolo resume` takes `--until` or `--no-until`.
 
 ### Changed
 
@@ -17,6 +18,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 ### Fixed
 
 - **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.
+- **Without `--run`, a session that reached the budget reserve never stopped:** with nothing under way, `yolo next` answered `wait` for ever. It now stops with `budget`.
 - **Transcripts with a path over 260 characters were skipped on Windows**, without a word.
 
 ## [4.0.2] - 2026-12-24

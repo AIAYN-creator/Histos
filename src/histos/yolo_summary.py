@@ -15,6 +15,7 @@ REASONS = {
     yolo.BACKLOG_EMPTY: "finished: every card is approved",
     yolo.WAITING_FOR_HUMAN: "nothing left for the agents: the rest waits for you",
     "budget": "the budget ran out",
+    yolo.DEADLINE: "time limit reached",
     "human": "stopped by hand",
     "branch_guard": "stopped by the branch guard: the repository wasn't on the yolo branch",
 }
