@@ -121,3 +121,38 @@ def test_no_vault_file_can_declare_commands():
     from histos import validation
     schema = json.dumps(validation._load_named_schema("histos-config.schema.json"))
     assert '"command"' not in schema
+
+
+TWO = {"models": ("Opus 5.5", "Sonnet 5.5"), "command": ["claude", "-p", "--model={model}"],
+       "model_ids": {"Opus 5.5": "claude-opus-5-5", "Sonnet 5.5": "claude-sonnet-5-5"}}
+
+
+def test_the_model_goes_into_the_command(home):
+    write(home, worker("two", **TWO), worker("one"))
+    two, one = workers.load().workers
+    assert two.using("Claude Sonnet 5.5").command == ("claude", "-p", "--model=claude-sonnet-5-5")
+    assert two.command[-1] == "--model={model}" and one.using("Opus 5.5") is one
+    with pytest.raises(HistosError, match="doesn't serve"):
+        two.using("Gemini 4")
+    assert two.model_record("Sonnet 5.5") == {"model": "Sonnet 5.5", "source": "requested"}
+    assert one.model_record("Opus 5.5") == {"model": "Opus 5.5", "source": "declared"}
+    assert two.review_model("Opus 5.5") == "Sonnet 5.5" and one.review_model("Opus 5.5") == "Opus 5.5"
+
+
+def test_every_model_needs_its_id(home):
+    write(home, worker("two", **{**TWO, "model_ids": {"Opus 5.5": "claude-opus-5-5"}}))
+    with pytest.raises(HistosError, match="model_ids.*Sonnet 5.5"):
+        workers.load()
+
+
+def test_only_workers_with_a_known_model_can_be_fixed_as_reviewers(home):
+    write(home, worker("two", **TWO), worker("one"), worker("vague", ("Opus 5.5", "Sonnet 5.5")))
+    usable = list(workers.load().workers)
+    assert [w.name for w in workers.serving(usable, "Opus 5.5")] == ["two", "one"]
+    assert [w.name for w in workers.serving(usable, "Sonnet 5.5")] == ["two"]
+
+
+def test_doctor_points_out_a_worker_whose_model_is_unknown(initialized_vault, home):
+    write(home, worker("vague", ("Opus 5.5", "Sonnet 5.5")), worker("two", **TWO))
+    message = findings(initialized_vault)["workers"].message
+    assert "vague declares several models" in message and "two declares" not in message
