@@ -111,6 +111,20 @@ Waiting for your model approval: method (fast, proposed Sonnet 5.5)
 
 (Vaults created before Histos's English rename use `propuestas/`/`aprobados/` instead of `proposals/`/`approved/` — same folders, same behavior, just the old names. `histos` detects whichever one your vault already has and keeps using it.)
 
+## Tasks you do yourself
+
+Running a column in the lab leaves no document to propose. Assign the card to yourself and close it when you're done:
+
+```bash
+histos assign lab-column --by human
+# ... run the column ...
+histos done lab-column --note "Fractions 12-18, 340 mg" --hours 2.5
+```
+
+`done` shows the card and asks you to type its name, so it needs a real terminal: an agent can't close a card this way by accident. The note goes into the card under `## Done (date)`, the card turns green and whatever depended on it is unblocked. It can't be undone.
+
+It only takes cards assigned with `--by human` that no agent has worked, and never during a yolo session. The hours are the ones you give: a column running overnight isn't a night of work, so without `--hours` Histos says "no data". `status`, `estimate --coverage` and `report` show these tasks as `human`, apart from the agents' figures, and no tokens are counted for them.
+
 ## Desktop notifications
 
 Histos triggers non-blocking desktop notifications when:
