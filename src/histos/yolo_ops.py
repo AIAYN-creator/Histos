@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import canvas, config, events, frontmatter, gitops, lock, operations, workers, yolo, yolo_budget
+from . import canvas, config, events, frontmatter, gitops, lock, notify, operations, workers, yolo, yolo_budget, yolo_summary
 from .errors import HistosError
 from .yolo_next import STOP, Action, decide, left, to_park
 
@@ -137,9 +137,22 @@ def end(vault_root: Path, state: dict, reason: str, *, finish: bool = False) -> 
     return None
 
 
+def notify_stopped(vault_root: Path, state: dict) -> None:
+    """One desktop notification per stop, with why. Called outside the vault lock: the system can
+    take a few seconds. Whatever goes wrong here, the session has already stopped properly."""
+    try:
+        s = yolo_summary.build(vault_root, state)
+        reason = s.reason[:1].upper() + s.reason[1:]
+        notify.notify(f"Histos yolo: {vault_root.resolve().name}",
+                      f"{reason}. {len(s.approved)} approved, {len(s.parked)} parked.", vault_root=vault_root)
+    except Exception:  # noqa: BLE001 -- best effort
+        pass
+
+
 def step(vault_root: Path, *, as_identity: str | None = None, busy: frozenset[str] = frozenset()) -> Action:
     """One turn of the machine under the vault lock: park what has to go, measure the budget,
     decide, and apply a stop. Returns the action (for --run, or to print for `yolo next`)."""
+    stopped = None
     with lock.vault_lock(vault_root, "yolo next", actor="agent"):
         state = read_state(vault_root)
         if state.get("status") == yolo.STATUS_RUNNING:
@@ -154,7 +167,10 @@ def step(vault_root: Path, *, as_identity: str | None = None, busy: frozenset[st
         if action.kind == STOP and state.get("status") == yolo.STATUS_RUNNING and not busy:
             end(vault_root, state, action.reason)
             action = replace(action, left=tuple(state["left"]))
-        return action
+            stopped = state
+    if stopped is not None:
+        notify_stopped(vault_root, stopped)
+    return action
 
 
 def read_state(vault_root: Path) -> dict:

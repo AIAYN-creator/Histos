@@ -133,8 +133,11 @@ class Runner:
     def _stop_session(self, reason: str) -> None:
         with lock.vault_lock(self.vault, "yolo run: stop", actor="agent"):
             session = yolo.load(self.vault)
-            if session is not None and session.running:
+            stopped = session is not None and session.running
+            if stopped:
                 yolo_ops.end(self.vault, session.state, reason)
+        if stopped:
+            yolo_ops.notify_stopped(self.vault, session.state)
 
     def _turn(self) -> bool:
         """One turn. False when the loop is over."""
