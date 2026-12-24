@@ -220,7 +220,7 @@ def builds_and_reviews(body):
     prompt = body["messages"][0]["content"]
     if prompt.startswith("You are the reviewer"):
         return 200, answer("## Output\nverdict: approve")
-    card = re.search(r"card (\S+?)\.", prompt).group(1)
+    card = re.search(r"# The card: (\S+)", prompt).group(1)
     return 200, answer(PROPOSAL + (block(f"src/{card}.py", "", f"card = '{card}'\n") if card.startswith("cod-") else ""))
 
 
@@ -231,7 +231,7 @@ def test_a_session_with_local_models(env, server, monkeypatch, capsys):  # noqa:
     state = colors(vault)
     assert [c for c, color in state.items() if color == canvas.APPROVED] == ["cod-a", "cod-b", "doc-d"]
     assert state["dec-c"] == canvas.BACKLOG  # a decision never reaches it
-    assert not any("dec-c" in body["messages"][0]["content"].splitlines()[1] for _, body in server.asked)
+    assert not any("# The card: dec-c" in body["messages"][0]["content"] for _, body in server.asked)
     log = events.read(vault)
     assert next(e for e in log if e["event"] == "yolo_parked")["data"]["reason"] == "no_worker"
     finished = next(e for e in log if e["event"] == "worker_finished")["data"]
@@ -247,7 +247,7 @@ def test_a_block_that_does_not_fit_is_explained_to_the_next_attempt(env, server,
 
     def reply(body):
         prompt = body["messages"][0]["content"]
-        if "card cod-a." not in prompt or prompt.startswith("You are the reviewer"):
+        if "# The card: cod-a\n" not in prompt or prompt.startswith("You are the reviewer"):
             return builds_and_reviews(body)
         prompts.append(prompt)
         good = block("src/a.py", "", "a = 1\n")

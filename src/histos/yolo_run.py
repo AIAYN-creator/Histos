@@ -14,7 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import (canvas, checks, cli_adapter, config, contract, events, execution, frontmatter, gitops, http_adapter, lock,
+from . import (canvas, checks, cli_adapter, config, context_pack, contract, events, execution, frontmatter, gitops, http_adapter, lock,
                edit_blocks, operations, oracle, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
@@ -32,7 +32,7 @@ BUILDER_RULES = """You are a builder in a Histos yolo session. Histos runs this 
 """
 
 REVIEWER_RULES = """You are the reviewer of card {card} in a Histos yolo session. Another agent built it.
-- Read the proposal{and_diff}. You may read files and run the tests; change nothing.
+- Read the proposal{and_diff}. {tools}
 - Do NOT run git and do NOT run histos: Histos records your verdict.
 - End your answer with a line that reads exactly `## Output`, followed by plain lines, no
   markdown around them. Either:
@@ -44,6 +44,9 @@ verdict: approve
 verdict: reject
 feedback: what the builder has to change
 """
+
+CAN_READ = "You may read files and run the tests; change nothing."
+NO_TOOLS = "You have no tools: judge with what is written below."
 
 
 @dataclass
@@ -232,8 +235,6 @@ class Runner:
                     branch=gitops.card_branch(st["branch"], card_id)))
                 cwd = repo
                 where = f"You are in its repository, {repo}, on the card's own branch. Write files there."
-                if worker.type == workers.HTTP:
-                    where = "Its repository is on the card's own branch."
             else:
                 job.scratch = tempfile.TemporaryDirectory(prefix=yolo_budget.SCRATCH_PREFIX)
                 cwd = Path(job.scratch.name)
@@ -244,14 +245,22 @@ class Runner:
             self._stop_session("branch_guard")
             print(f"stopped: {e}")
             return True
-        context = yolo_ops.cli(self.vault, "context", card_id, "--for-subagent").out
-        prompt = BUILDER_RULES.format(card=card_id, where=where)
-        if repo_card and worker.type == workers.HTTP:
-            prompt += yolo_edits.FORMAT_RULES.format(writable=", ".join(self._writable(state)))
-        prompt += "\n" + context
-        notice = contract.read_notice(self.vault, card_id)
-        if notice:
-            prompt += f"\n# Your previous attempt was refused\n\n{notice}\n"
+        if worker.type == workers.HTTP:
+            try:
+                prompt = context_pack.build(self.vault, repo, card_id, self._writable(state), worker.max_context_tokens).text
+            except context_pack.TooBig as e:
+                self.slots.release(lease)
+                if job.scratch is not None:
+                    job.scratch.cleanup()
+                self._park(card_id, "context_too_big")
+                print(f"set aside: {e}")
+                return True
+        else:
+            context = yolo_ops.cli(self.vault, "context", card_id, "--for-subagent").out
+            prompt = BUILDER_RULES.format(card=card_id, where=where) + "\n" + context
+            notice = contract.read_notice(self.vault, card_id)
+            if notice:
+                prompt += f"\n# Your previous attempt was refused\n\n{notice}\n"
         future = submit(self.pool, self.slots, lease, execution.execute_card, self.vault, card_id, "builder",
                         worker.using(model, self.aliases), prompt, cwd, identity=identity, adapters=self.adapters, snapshot=job.snapshot)
         self.running[future] = job
@@ -293,7 +302,10 @@ class Runner:
             repo = Path(state["repo"])
             proposal = yolo_ops.cli(self.vault, "diff", card_id).out
             branch_diff = gitops.diff(repo, state["branch"], card_id) if uses_repo(card_id) else ""
-            prompt = REVIEWER_RULES.format(card=card_id, and_diff=" and the diff of its branch" if branch_diff else "")
+            prompt = REVIEWER_RULES.format(card=card_id, and_diff=" and the diff of its branch" if branch_diff else "",
+                                           tools=NO_TOOLS if worker.type == workers.HTTP else CAN_READ)
+            if worker.type == workers.HTTP:
+                prompt += "\n" + context_pack.card_text(self.vault, card_id) + "\n"
             prompt += "\n# Proposal\n\n" + proposal
             if branch_diff:
                 prompt += "\n# Diff of the card's branch\n\n```diff\n" + branch_diff + "\n```\n"

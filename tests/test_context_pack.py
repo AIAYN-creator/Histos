@@ -126,3 +126,34 @@ def test_a_file_with_fences_keeps_its_own(project):
     _, repo = project
     put(repo, "src/app.py", "top\n```py\nx\n```\nend\n")
     assert "FILE: src/app.py\n````\ntop\n```py\nx\n```\nend\n````" in pack(project).text
+
+
+def test_a_local_model_changes_a_file_it_was_given(env, server, monkeypatch):  # noqa: F811
+    vault, repo, _ = env
+    put(repo, "src/app.py", "one = 1\ntwo = 2\n")
+    describe(vault, "cod-a", description="Change two in src/app.py")
+    prompts = []
+
+    def reply(body):
+        prompt = body["messages"][0]["content"]
+        if not prompt.startswith("You build") or "# The card: cod-a\n" not in prompt:
+            return builds_and_reviews(body)
+        prompts.append(prompt)
+        return 200, answer(PROPOSAL + block("src/app.py", "two = 2\n", "two = 3\n"))
+    server.script = [reply]
+    assert session(monkeypatch, env, server, ["cod"]) == 0
+    review = next(p for _, b in server.asked if (p := b["messages"][0]["content"]).startswith("You are the reviewer of card cod-a"))
+    assert "You have no tools" in review and "Description: Change two in src/app.py" in review and "+two = 3" in review
+    assert "one = 1\ntwo = 2" in prompts[0] and git(repo, "show", "yolo:src/app.py") == "one = 1\ntwo = 3"
+
+
+def test_a_card_that_does_not_fit_is_set_aside_without_spending_attempts(env, server, monkeypatch):  # noqa: F811
+    vault, repo, _ = env
+    put(repo, "src/app.py", "app = 1\n" * 3000)
+    describe(vault, "cod-a", description="Change src/app.py")
+    server.script = [builds_and_reviews]
+    session(monkeypatch, env, server, ["cod"])
+    log = events.read(vault)
+    parked = {e["card"]: e["data"]["reason"] for e in log if e["event"] == "yolo_parked"}
+    assert parked["cod-a"] == "context_too_big" and contract.attempts_used(log, "cod-a") == 0
+    assert colors(vault)["cod-b"] == canvas.APPROVED and "3000" not in json.dumps(log)
