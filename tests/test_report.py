@@ -6,7 +6,7 @@ from pathlib import Path
 
 from conftest import run
 
-from histos import frontmatter, report
+from histos import cli, frontmatter, report
 
 
 def _draft(vault: Path, name: str, text: str = "Approved content body.\n") -> str:
@@ -74,3 +74,11 @@ def test_report_rejects_unsafe_or_protected_outputs(initialized_vault, monkeypat
     for bad in ("../escape.md", "content/cod-1.md", "project.canvas", "PROJECT.md", "evals/out.md", ""):
         assert run(monkeypatch, initialized_vault, "report", "--output", bad) == 1
         capsys.readouterr()
+
+
+def test_stdout_prints_the_report_and_writes_nothing(initialized_vault, monkeypatch, capsys):
+    before = sorted(p.name for p in initialized_vault.iterdir())
+    monkeypatch.chdir(initialized_vault)
+    assert cli.main(["report", "--stdout"]) == 0
+    assert "\n## " in capsys.readouterr().out
+    assert sorted(p.name for p in initialized_vault.iterdir()) == before

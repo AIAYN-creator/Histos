@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, notify, operations, oracle, pauses, workers
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, mirror, notify, operations, oracle, pauses, vault_sync, workers
 from .. import yolo, yolo_budget, yolo_edits, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
 from ..hostqueue import REPO_TYPES
@@ -140,6 +140,7 @@ def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = Fals
         if args.reviewer_model:
             _check_reviewer_model(vault_root, args.reviewer_model)
         roles = {"orchestrator": ["histos"], "builder": [], "reviewer": []}
+        _check_sync(vault_root)
     else:
         if not (args.builder and args.reviewer and args.orchestrator):
             raise HistosError("without --run, declare --orchestrator, --builder and --reviewer")
@@ -222,9 +223,27 @@ def _start_later(vault_root: Path, args, at: datetime, confirmed: dict | None) -
         return _go(vault_root, args, state)
 
 
+def _check_sync(vault_root: Path) -> None:
+    problem = vault_sync.problem(vault_root) if vault_sync.enabled(vault_root) else None
+    if problem:
+        raise HistosError(problem)
+
+
+def _announce_sync(vault_root: Path) -> list[str]:
+    """Said before the human types the vault's name: that confirms these lines too."""
+    if not vault_sync.enabled(vault_root):
+        return []
+    print("sync: after each step, the vault is committed and pushed to its own repository's 'main'")
+    missing = vault_sync.missing_ignores(vault_root)
+    if missing:
+        print("sync: these lines will be added to the vault's .gitignore: " + ", ".join(missing))
+    return missing
+
+
 def cmd_yolo_start(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
+        mirror.refuse_if_mirror(vault_root)
         now = yolo_time.now()
         at = yolo_time.parse(args.at, now, "--at") if args.at else None
         if yolo_schedule.waiting(vault_root):
@@ -240,8 +259,11 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
     if args.run:
         _announce_oracle(plan["oracle"])
     _announce_until(plan["until"])
+    ignores = _announce_sync(vault_root) if args.run else []
     if not CONFIRM(vault_root):
         return 1
+    if ignores:
+        vault_sync.add_ignores(vault_root, ignores)
     if at is not None:
         return _start_later(vault_root, args, at, plan["oracle"])
     try:
@@ -443,6 +465,7 @@ def cmd_yolo_park(args: argparse.Namespace) -> int:
 def cmd_yolo_resume(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
+        mirror.refuse_if_mirror(vault_root)
         state = yolo_ops.read_state(vault_root)
         repo = Path(state["repo"])
         _recover_edits(vault_root)
@@ -459,6 +482,7 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
         reviewer_model = args.reviewer_model or state.get("reviewer_model")
         if state.get("run"):
             _allowed_workers(vault_root)
+            _check_sync(vault_root)
             if reviewer_model:
                 _check_reviewer_model(vault_root, reviewer_model)
     except HistosError as e:

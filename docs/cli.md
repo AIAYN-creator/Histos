@@ -14,6 +14,7 @@ histos estimate --coverage                              # read only: closed card
                                                         # --include-outliers: also count the ones left out
 histos report [--output REPORT.md] [--include-archived] [--include-outliers]
                                                         # writes Markdown report with metrics, Gantt and PERT
+                                                        # --stdout: prints it and writes no file
 histos plan propose --file plan.yaml                    # the whole card table as one plan (nothing created yet)
 histos plan diff                                        # the plan: cards, levels (what runs in parallel), warnings
 histos add-card cap1 --title "Intro" [--description "..."] [--done-when "..."]

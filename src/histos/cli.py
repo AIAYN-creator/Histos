@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, context
+from . import __version__, context, mirror
 from .commands._shared import _permission_path  # noqa: F401  (tests and the docs refer to it here)
 from .commands.board import (
     cmd_add_card,
@@ -204,6 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--output", default=None, help="output file relative to the vault (default: REPORT.md)")
     p.add_argument("--include-archived", action="store_true", help="include cards moved to archive canvases")
+    p.add_argument("--stdout", action="store_true", help="print the report instead of writing the file")
     p.add_argument("--include-outliers", action="store_true",
                    help="also count the closed cards left out for being too far from their estimate")
     p.set_defaults(func=cmd_report)
@@ -367,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args(argv)
+    mirror.COMMAND = list(sys.argv[1:] if argv is None else argv)
     return args.func(args)
 
 

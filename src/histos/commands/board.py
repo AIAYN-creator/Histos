@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, operations, pauses, plans, private, tokens, undo, validation, yolo
+from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, mirror, operations, pauses, plans, private, tokens, undo, validation, vault_sync, yolo
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -411,6 +411,12 @@ def cmd_status(args: argparse.Namespace) -> int:
         size = f"{len(path.cards)} card{'s' if len(path.cards) != 1 else ''}"
         how = f"{size}, no estimates yet" if path.by_count else f"{estimates.format_hours(path.hours)} · {size}"
         print(f"Critical path ({how}): {' -> '.join(path.cards)}")
+    if mirror.is_mirror(vault_root):
+        remote = mirror.load(vault_root)
+        print("Read-only copy" + (f" of {remote.ssh}:{remote.path}" if remote else ""))
+    unsent = vault_sync.pending_text(vault_root)
+    if unsent:
+        print(f"Sync: {unsent}")
     paused = pauses.current()
     if paused:
         since = paused.start.astimezone().strftime("%Y-%m-%d %H:%M")
@@ -442,6 +448,11 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_pause(args: argparse.Namespace) -> int:
     """(Human) "I'm away": stops the review clock in every vault until the human's next decision."""
+    try:
+        mirror.refuse_if_mirror(_vault_root())  # the clock that counts is the one over there
+    except canvas.HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     paused, new = pauses.pause()
     since = paused.start.astimezone().strftime("%Y-%m-%d %H:%M")
     if new:

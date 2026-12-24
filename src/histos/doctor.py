@@ -293,6 +293,36 @@ def _check_workers(vault_root: Path) -> Finding:
     return Finding("workers", "ok", f"workers: {summary}")
 
 
+def _check_sync(vault_root: Path) -> list[Finding]:
+    """Only for a vault that is a copy, or that is kept in its own git repository."""
+    from . import mirror, vault_sync
+    if mirror.is_mirror(vault_root):
+        if mirror.load(vault_root) is None:
+            return [Finding("mirror", "warn", f"{mirror.PATH.as_posix()} doesn't say where the real vault is",
+                            'write {"ssh": "<host>", "path": "<folder>"} in it')]
+        changed = vault_sync.changed_by_hand(vault_root)
+        if changed is None:
+            return [Finding("mirror", "ok", "read-only copy (the server hasn't sent its list of files yet)")]
+        if changed:
+            return [Finding("mirror", "warn", f"{len(changed)} file(s) in this copy aren't as the server left them: "
+                            + ", ".join(changed[:5]),
+                            "if it's still copying, wait and look again; if you edited them here, do it on the server")]
+        return [Finding("mirror", "ok", "read-only copy, the same as the server's")]
+    try:
+        if not vault_sync.enabled(vault_root):
+            return []
+    except canvas.HistosError:
+        return []  # vault_valid already says the config is wrong
+    problem = vault_sync.problem(vault_root) or vault_sync.pending_text(vault_root)
+    if problem:
+        return [Finding("sync", "warn", problem, "git status, in the vault's folder")]
+    missing = vault_sync.missing_ignores(vault_root)
+    if missing:
+        return [Finding("sync", "warn", f"the vault's .gitignore lacks {', '.join(missing)}",
+                        "yolo start --run offers to add them")]
+    return [Finding("sync", "ok", "the vault is kept in its own git repository")]
+
+
 def _check_pause() -> Finding:
     paused = pauses.current()
     if paused is not None:
@@ -348,6 +378,7 @@ def diagnose(vault_root: Path) -> DoctorResult:
     findings.append(_check_content_untouched(vault_root, data))
     findings.append(_check_in_progress_model(cards_meta))
     findings.append(_check_done_when(cards_meta))
+    findings += _check_sync(vault_root)
     findings.append(_check_parked_notes(cards_meta))
     findings.append(_check_agent_approvals(vault_root, cards_meta))
     findings.append(_check_project_brief(vault_root, data))

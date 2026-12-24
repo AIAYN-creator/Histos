@@ -147,7 +147,7 @@ def test_no_other_module_runs_git():
     src = Path(gitops.__file__).parent
     offenders = []
     for path in src.rglob("*.py"):
-        if path.name == "gitops.py":
+        if path.name in ("gitops.py", "vault_sync.py"):  # the code's repository, and the vault's own
             continue
         text = path.read_text(encoding="utf-8")
         if re.search(r"""["']git["']""", text) and "subprocess" in text:

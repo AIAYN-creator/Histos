@@ -677,6 +677,31 @@ ready(function () {
     });
   }
 
+  // A read-only copy of a vault: every button that writes stays disabled, whenever it's drawn.
+  var WRITES = ".approve-btn, .reject-btn, .small-approve-btn, .small-reject-btn, .small-btn, .warn-btn, #pause-btn";
+  var copyOf = null;
+
+  function disableWrites() {
+    if (!copyOf) { return; }
+    document.querySelectorAll(WRITES).forEach(function (btn) {
+      if (!btn.disabled) { btn.disabled = true; }
+    });
+  }
+
+  function updateCopyState(value) {
+    if (copyOf && !value) {
+      document.querySelectorAll(WRITES).forEach(function (btn) { btn.disabled = false; });
+    }
+    copyOf = value || null;
+    document.getElementById("copy-banner").hidden = !copyOf;
+    document.getElementById("copy-of").textContent = copyOf || "";
+    disableWrites();
+  }
+
+  new MutationObserver(disableWrites).observe(document.body, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"],
+  });
+
   function updatePauseState(paused) {
     document.getElementById("pause-banner").hidden = !paused;
     var btn = document.getElementById("pause-btn");
@@ -730,6 +755,7 @@ ready(function () {
         }
         errorEl.textContent = "";
 
+        updateCopyState(res.copy_of);
         updatePauseState(res.data.paused);
         renderCriticalPathStrip(res.data.critical_path);
 

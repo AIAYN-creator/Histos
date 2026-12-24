@@ -87,11 +87,14 @@ def _table(title: str, groups: list[tuple]) -> None:
 def cmd_report(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
-        res = report.write_report(vault_root, output=args.output, include_archived=args.include_archived,
+        res = report.write_report(vault_root, output="-" if args.stdout else args.output, include_archived=args.include_archived,
                                   include_outliers=args.include_outliers)
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if res.output is None:
+        print(res.text, end="")
+        return 0
     rel = res.output.relative_to(vault_root.resolve()).as_posix()
     print(f"report written to {rel} ({res.metrics.approved_cards}/{res.metrics.total_cards} approved, {res.gantt_tasks} gantt task(s))")
     return 0

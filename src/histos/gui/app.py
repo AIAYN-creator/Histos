@@ -21,7 +21,7 @@ from typing import Optional
 
 import webview
 
-from .. import canvas, config, evals, guides, operations, pauses, plans
+from .. import canvas, config, evals, guides, mirror, operations, pauses, plans
 
 _CONFIG_PATH = Path.home() / ".histos" / "gui_config.json"
 
@@ -92,7 +92,9 @@ class Api:
             result = operations.get_status(Path(vault_path))
         except canvas.HistosError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "data": dataclasses.asdict(result)}
+        remote = mirror.load(Path(vault_path))
+        copy_of = (f"{remote.ssh}:{remote.path}" if remote else "another machine") if mirror.is_mirror(Path(vault_path)) else None
+        return {"ok": True, "data": dataclasses.asdict(result), "copy_of": copy_of}
 
     def open_in_obsidian(self, vault_path: str) -> dict:
         """Best-effort, not guaranteed: Obsidian's own `open?path=` URI handling has
@@ -142,6 +144,8 @@ class Api:
 
     def pause(self, vault_path: Optional[str] = None) -> dict:
         try:
+            if vault_path:
+                mirror.refuse_if_mirror(Path(vault_path))
             _, new = pauses.pause()
         except canvas.HistosError as e:
             return {"ok": False, "error": str(e)}

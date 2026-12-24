@@ -165,6 +165,8 @@ oracle:                      # optional: what yolo start --run checks on code ca
   command: ["python", "-m", "pytest", "-q"]
   timeout_sec: 900
   writable: ["src/**", "docs/**"]
+sync:                        # optional: keep the vault in its own git repository
+  git: true
 ```
 
 **`private`** (optional, v4.0.2): card id patterns (`*`, `?`, `[...]`) for cards an agent shouldn't read, such as the criteria its work will be judged by. `histos status` and `histos context` (the subagent brief included, and as a dependency of another card) show only their id and state, and `histos yolo` never hands them out. You still see them in full in Obsidian, the desktop app and `histos diff`. It keeps the text out of an agent's context; it doesn't lock the files, which an agent could still open. If the setting itself can't be read, every card is treated as private until you fix it.
@@ -176,6 +178,15 @@ oracle:                      # optional: what yolo start --run checks on code ca
 - **`writable`:** the only files a worker may change, as patterns from the repository's root: `*` stays within a folder and `**` goes into its subfolders. A `conftest.py` never is. Workers of type `openai-http` need it; with a `cli-headless` one Histos checks afterwards, and refuses the attempt if it went outside.
 
 **The command runs code that a model has just written, as your own user.** Histos hides from it the variables that look like secrets (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`), and isolates nothing. That code could also make the tests pass without testing anything: what stops it is the reviewer and your pull request. Leave the tests out of `writable`.
+
+**`sync`** (optional, v4.1): with `git: true`, a `yolo start --run` session commits the vault after each step that changes something, with the step and the card in the message, and pushes it to `origin`.
+
+- The vault has to be the root of its own repository, on `main`; otherwise yolo doesn't start.
+- It uploads the boards, `content/`, the proposals and approved versions, the evals, the guides, the config and `.histos/`, and nothing else in the folder. What only means something on that machine stays out through `.gitignore`: `yolo start` shows the lines it needs and adds them when you confirm.
+- A push that fails doesn't stop the session: it's tried again at the next step. If the remote has commits the vault doesn't, Histos merges nothing and forces nothing: `status` and `doctor` say so, and you decide.
+- `.histos/manifest.json` has the hash of every file, without counting the line ends git changes.
+
+**A read-only copy.** In a copy of that vault on another machine, write `.histos/remote.json` by hand: `{"ssh": "home", "path": "/home/histos/vault"}` (the host as `ssh` knows it, and the folder there). From then on every command that writes refuses there and prints the one to run, such as `ssh home "cd /home/histos/vault && histos approve cod-x"`. `status`, `diff`, `context`, `estimate`, `report --stdout`, `validate` and `doctor` work and write nothing, and the desktop app shows the board with its buttons disabled. `doctor` compares the copy with the manifest and points out what was changed by hand. Its `status` shows the estimates the vault came with.
 
 **`human_only`** (optional, v4.0.3): card id patterns, same format as `private`, for cards only you decide on. In a yolo session agents build them like any other, but `histos yolo review` refuses to approve or reject them, whoever the reviewer is; the proposal waits for you and the session goes on with the rest. `yolo start` copies the patterns into the session, so removing one halfway through has no effect until the next session, while adding one applies at once. If the setting can't be read, every card is `human_only` until you fix it.
 
