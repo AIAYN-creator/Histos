@@ -9,6 +9,7 @@ The rules (decision dec-reglas):
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from . import heuristics
@@ -39,6 +40,15 @@ class Classification:
     def render(self, card_id: str) -> str:
         head = f"{card_id} -> {self.tier}" + (" (default: no tier matched)" if self.by_default else "")
         return "\n".join([head] + [f"  {t.render()}" for t in self.traces])
+
+
+def split_hint(result: Classification) -> str | None:
+    """When asking for too many things is what kept a card from being fast: splitting it may help."""
+    for trace in result.traces:
+        for detail in trace.details if trace.name == "fast" and not trace.matched else []:
+            if found := re.match(r"done_when_items = (\d+) fails", detail):
+                return f"this card asks for {found[1]} things: consider splitting it"
+    return None
 
 
 def classify(cfg: Config, inputs: heuristics.Inputs) -> Classification:

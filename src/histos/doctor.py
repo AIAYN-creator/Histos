@@ -67,7 +67,13 @@ def _check_v3_config(vault_root: Path) -> Finding:
         missing.append("evals/guides.yaml")
     if missing:
         return Finding("v3_config", "fail", f"missing {', '.join(missing)}", "histos init --add-config")
-    return Finding("v3_config", "ok", "v3 config and evals are present")
+    message = "v3 config and evals are present"
+    if not config.validate(vault_root):
+        fast = config.load(vault_root).tiers.get("fast")
+        if fast and not any(c.name == "done_when_items" for c in fast.heuristics):  # a tip, not a warning
+            message += ("; tip: add - \"done_when_items <= 4\" to the fast tier in histos.config.yaml, "
+                        "so a short card that asks for many things isn't classified fast")
+    return Finding("v3_config", "ok", message)
 
 
 def _revision(text: str) -> int | None:

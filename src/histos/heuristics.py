@@ -33,6 +33,7 @@ class Inputs:
     full_text: str
     dependency_count: int
     source_count: int
+    done_when: str = ""
 
 
 @dataclass
@@ -67,6 +68,7 @@ def gather(vault_root: Path, data: dict, card: dict) -> Inputs:
         full_text=context.join(context.card_sections(vault_root, data, card)),
         dependency_count=len(context.dependencies(vault_root, data, card)),
         source_count=len(meta.get("sources") or []),
+        done_when=str(meta.get("done_when") or ""),
     )
 
 
@@ -98,6 +100,12 @@ def _unknown(name: str, kind: str, known: dict) -> str:
 
 # ---- measures --------------------------------------------------------------------------
 
+def _done_when_items(text: str) -> int:
+    """How many things the card's done_when asks for. Split at a semicolon, a line break or a full
+    stop followed by a space (so not inside README.md or 4.0.2); under three words isn't a request."""
+    return sum(len(re.findall(r"\w+", part)) >= 3 for part in re.split(r";|\n|(?<=\.)\s+", text))
+
+
 MEASURES: dict[str, Callable[[Inputs], int]] = {
     # Approximate on purpose: Histos doesn't know which model runs the card, and each counts
     # tokens its own way. chars/4 is deterministic and needs no tokenizer.
@@ -105,6 +113,7 @@ MEASURES: dict[str, Callable[[Inputs], int]] = {
     "word_count": lambda i: len(re.findall(r"\w+", i.full_text)),
     "dependency_count": lambda i: i.dependency_count,
     "source_count": lambda i: i.source_count,
+    "done_when_items": lambda i: _done_when_items(i.done_when),  # the card's own, not its dependencies'
 }
 
 _COMPARATORS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq}
