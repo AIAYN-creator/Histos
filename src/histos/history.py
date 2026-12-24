@@ -22,6 +22,7 @@ v3.2 vault, dec-tiempos):
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from bisect import bisect_right
 from contextlib import contextmanager
@@ -58,6 +59,7 @@ class Sample:
     approximate: bool
     implementation_hours: float = 0.0  # included in agent_hours; after approval (code cards)
     executor: str | None = None
+    estimated_hours: float | None = None  # the agent's, as its card had it when it was approved
 
 
 @dataclass(frozen=True)
@@ -314,8 +316,24 @@ def _vault_history(vault_root: Path, home: Path | None, away: "_Away | None" = N
             worker_kind="sub" if "sub" in kinds else ("parent" if "parent" in kinds else None),
             approximate=c.approximate,
             executor=c.executor or c.executor_after,
+            estimated_hours=_estimated_hours(vault_root / "content" / f"{card_id}.md"),
         ))
     return sorted(result, key=lambda s: s.approved_at), replay.created, _human_tasks(replay, vault)
+
+
+_ESTIMATED = re.compile(r"^estimate:\r?\n  agent_hours:\r?\n    median: *([0-9]+(?:\.[0-9]+)?) *$", re.MULTILINE)
+
+
+def _estimated_hours(path: Path) -> float | None:
+    """`estimate.agent_hours.median`, as frontmatter.write leaves it: parsing the YAML of every closed card would be slow."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    end = text.find("\n---", 3)
+    found = _ESTIMATED.search(text, 0, end) if text.startswith("---") and end > 0 else None
+    return float(found.group(1)) or None if found else None
 
 
 def open_progress(vault_root: Path, now: datetime | None = None, home: Path | None = None) -> dict[str, Progress]:
