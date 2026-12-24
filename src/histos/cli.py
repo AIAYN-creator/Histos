@@ -96,6 +96,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--sources", nargs="+", default=None, metavar="PATH",
         help="paths to external files (txt/md/tex/docx) relevant to this card -- replaces the previous list entirely",
     )
+    p.add_argument("--clear-note", action="store_true",
+                   help="removes the note yolo left when it set the card aside (never a rejection's feedback)")
     p.set_defaults(func=cmd_describe)
 
     p = sub.add_parser("propose", help="uploads a content proposal for review")

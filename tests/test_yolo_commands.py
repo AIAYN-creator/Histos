@@ -254,3 +254,77 @@ def test_assign_with_a_broken_yolo_state_changes_nothing(chain, monkeypatch, cap
     assert run(monkeypatch, chain, "assign", "cod-a", "--worker", "b1") == 1
     assert "yolo state" in capsys.readouterr().err
     assert canvas.find_card(canvas.load(chain), "cod-a")["color"] == canvas.BACKLOG
+
+
+# ---- the note of a card yolo set aside (cod-nota-parked) ----
+
+def _meta(vault, card):
+    return frontmatter.read(vault / "content" / f"{card}.md")[0]
+
+
+def _set_note(vault, card, note):
+    md = vault / "content" / f"{card}.md"
+    meta, body = frontmatter.read(md)
+    meta["status_note"] = note
+    frontmatter.write(md, meta, body)
+
+
+def _propose(monkeypatch, vault, tmp_path, card):
+    draft = tmp_path / "d.md"
+    draft.write_text("# Draft\n\nA proposal with enough words here.\n", encoding="utf-8")
+    return run(monkeypatch, vault, "propose", card, "--file", str(draft))
+
+
+PARKED = "yolo: parked (attempts) -- for the human"
+
+
+@pytest.mark.parametrize("worker", [["--worker", "parent"], []])
+def test_proposing_a_parked_card_again_removes_yolos_note(vault, monkeypatch, tmp_path, worker):
+    _set_note(vault, "cod-a", PARKED)
+    run(monkeypatch, vault, "assign", "cod-a", *worker)
+    assert _meta(vault, "cod-a")["status_note"] == PARKED  # still there while it's worked
+    assert _propose(monkeypatch, vault, tmp_path, "cod-a") == 0
+    assert _meta(vault, "cod-a")["status_note"] is None
+
+
+@pytest.mark.parametrize("note, after", [(PARKED, None), ("falta contexto", "falta contexto")])
+def test_approving_removes_yolos_note_and_no_other(vault, monkeypatch, tmp_path, note, after):
+    run(monkeypatch, vault, "assign", "cod-a")
+    assert _propose(monkeypatch, vault, tmp_path, "cod-a") == 0
+    _set_note(vault, "cod-a", note)  # parked with its proposal already waiting
+    assert run(monkeypatch, vault, "approve", "cod-a") == 0
+    assert _meta(vault, "cod-a")["status_note"] == after
+
+
+def test_context_doesnt_call_yolos_note_a_rejection(vault, monkeypatch, capsys):
+    _set_note(vault, "cod-a", PARKED)
+    capsys.readouterr()
+    run(monkeypatch, vault, "context", "cod-a")
+    out = capsys.readouterr().out
+    assert f"Note: {PARKED}" in out and "rejected proposal" not in out
+
+
+def test_doctor_finds_old_notes_and_clear_note_removes_them(vault, monkeypatch, tmp_path, capsys):
+    from histos import doctor
+
+    def finding():
+        return next(f for f in doctor.diagnose(vault).findings if f.check == "parked_notes")
+    run(monkeypatch, vault, "assign", "cod-a")
+    _propose(monkeypatch, vault, tmp_path, "cod-a")
+    run(monkeypatch, vault, "approve", "cod-a")
+    assert finding().status == "ok"
+    _set_note(vault, "cod-a", PARKED)
+    assert finding().status == "warn" and finding().fix == "histos describe cod-a --clear-note"
+    assert run(monkeypatch, vault, "describe", "cod-a", "--clear-note") == 0
+    assert finding().status == "ok" and _meta(vault, "cod-a")["status_note"] is None
+    assert run(monkeypatch, vault, "undo") == 0
+    assert _meta(vault, "cod-a")["status_note"] == PARKED
+
+
+@pytest.mark.parametrize("note", ["falta contexto", None])
+def test_clear_note_refuses_anything_but_yolos_note(vault, monkeypatch, capsys, note):
+    _set_note(vault, "cod-a", note)
+    assert run(monkeypatch, vault, "describe", "cod-a", "--clear-note", "--text", "x") == 1
+    assert "no note from yolo" in capsys.readouterr().err
+    meta = _meta(vault, "cod-a")
+    assert meta["status_note"] == note and meta["description"] != "x"

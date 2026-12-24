@@ -90,7 +90,7 @@ Whatever Obsidian/JSON Canvas doesn't interpret natively lives as YAML frontmatt
 | `sources` | list of paths | `describe --sources` | external files (`.txt`, `.md`, `.tex`, `.docx`) with reference material; replaces the whole list. `histos context` includes their text |
 | `assigned_to` | `"agent"` \| `"human"` | `assign --by` | |
 | `worker` | string | `assign --worker` | who works an In progress card (`parent`, `sub-cap3`...); cleared by `reject`, kept by `approve` as a record |
-| `status_note` | string | `reject --feedback` | the reviewer's feedback; `histos context` shows it on that same card |
+| `status_note` | string | `reject --feedback`, a yolo session that sets the card aside | the reviewer's feedback, or `yolo: parked (<reason>)`; `histos context` shows it on that same card. Proposing or approving the card removes yolo's note, and `describe --clear-note` removes one left on an approved card. A reviewer's feedback stays |
 | `implied_dependencies` | list of card ids | `arrange` | dependencies whose arrow it removed because a longer path already implies them; `histos context` still includes them, labeled "implied" |
 | `proposed_tier` | `fast` \| `exec` \| `reasoning` | `classify` | see [`histos.config.yaml`](#histosconfigyaml) |
 | `proposed_model` | string | `model --proposed` | the concrete model the agent proposes — free text, Histos doesn't know which models exist |
