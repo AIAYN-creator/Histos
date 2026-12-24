@@ -83,9 +83,11 @@ histos yolo start --repo ../app --budget-tokens 2000000 --run [--model reasoning
                                                         # review, integrates with trailers, pushes; stops at the
                                                         # budget. Without --run, declare --orchestrator, --builder
                                                         # and --reviewer and your agent walks it with 'yolo next'.
-                                                        # --reviewer-model "Opus 5.5" fixes who reviews
+                                                        # --reviewer-model "Opus 5.5" fixes who reviews;
+                                                        # --until 07:00 hands out no new card after that time
 histos yolo stop [--finish]                             # stops it (no terminal needed); --finish closes it for good
 histos yolo resume [--budget-tokens N] [--reviewer-model M]
+                  [--until HH:MM | --no-until]
                                                         # (needs a terminal) picks a stopped or cut session up:
                                                         # never discards uncommitted work, hands cards to a fresh
                                                         # builder, retries a pending push
