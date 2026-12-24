@@ -11,12 +11,12 @@ import contextlib
 import io
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import canvas, config, events, frontmatter, gitops, lock, operations, workers, yolo, yolo_budget
 from .errors import HistosError
-from .yolo_next import STOP, Action, decide, to_park
+from .yolo_next import STOP, Action, decide, left, to_park
 
 
 @dataclass(frozen=True)
@@ -105,9 +105,10 @@ def park(vault_root: Path, state: dict, card_id: str, reason: str, data: dict | 
 
 
 def end(vault_root: Path, state: dict, reason: str) -> None:
-    """stop <reason>: backlog_empty finishes (and archives) the session; anything else stops it,
-    keeping yolo.json for resume."""
-    finished = reason == "backlog_empty"
+    """stop <reason>: with nothing left for the agents (backlog_empty, waiting_for_human) the
+    session finishes and is archived; anything else stops it, keeping yolo.json for resume."""
+    finished = reason in yolo.FINISHING
+    state["left"] = left(canvas.load(vault_root), state)
     state["status"] = yolo.STATUS_FINISHED if finished else yolo.STATUS_STOPPED
     state["stop_reason"] = reason
     events.emit("yolo_stopped", reason=reason, finished=finished)
@@ -133,6 +134,7 @@ def step(vault_root: Path, *, as_identity: str | None = None, busy: frozenset[st
         action = decide(vault_root, state, as_identity=as_identity, busy=busy, budget=level)
         if action.kind == STOP and state.get("status") == yolo.STATUS_RUNNING and not busy:
             end(vault_root, state, action.reason)
+            action = replace(action, left=tuple(state["left"]))
         return action
 
 

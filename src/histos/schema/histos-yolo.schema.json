@@ -48,6 +48,7 @@
         "budget",
         "human",
         "backlog_empty",
+        "waiting_for_human",
         "branch_guard",
         "no_token_source"
       ]
@@ -209,6 +210,15 @@
       "type": "array",
       "description": "Without --run: the Claude Code sessions its identities worked from. The budget counts them whatever folder they were opened in.",
       "items": { "type": "string" }
+    },
+    "left": {
+      "type": "array",
+      "description": "When the session stopped: the cards not approved yet, and what each one waits for.",
+      "items": {
+        "type": "object",
+        "required": ["card", "why"],
+        "properties": { "card": { "type": "string" }, "why": { "type": "string" } }
+      }
     },
     "repo_card": {
       "type": [
