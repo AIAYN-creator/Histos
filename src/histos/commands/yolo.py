@@ -130,17 +130,21 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
 
 def cmd_yolo_stop(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
+    target = None
     try:
         with lock.vault_lock(vault_root, "yolo stop", actor="human"):
             state = yolo_ops.read_state(vault_root)
-            if state["status"] == yolo.STATUS_RUNNING or args.finish:
+            was_running = state["status"] == yolo.STATUS_RUNNING
+            if was_running or args.finish:
                 target = yolo_ops.end(vault_root, state, "human", finish=args.finish)
-                if target is not None:
-                    print(f"yolo session closed and kept in {target.name}")
-                    return 0
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if was_running:
+        yolo_ops.notify_stopped(vault_root, state)
+    if target is not None:
+        print(f"yolo session closed and kept in {target.name}")
+        return 0
     print("yolo session stopped -- 'histos yolo resume' picks it up again")
     return 0
 
