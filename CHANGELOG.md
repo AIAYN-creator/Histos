@@ -12,9 +12,12 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **`yolo start --at 23:30`** schedules a session: you confirm now, and that terminal waits. `yolo status` shows it and `yolo stop` cancels it. Without `--run`, `yolo wait-start` lets the orchestrator wait for it.
 - **`yolo start --until 07:00`**: past that time no new card is handed out, what's under way finishes, and the session stops with `deadline`. `yolo resume` takes `--until` or `--no-until`.
 
+- **`histos describe --clear-note`** removes the note a parked card kept, and `histos doctor` points out the ones left by earlier versions. It never removes a rejection's note.
+
 ### Changed
 
 - **`classify` looks at how much a card asks for:** a short card with five or more things in its `done_when` no longer comes out `fast`, and `classify` suggests splitting it (`done_when_items`). New vaults have the rule; in the others, `histos doctor` gives you the line to add.
+- **The `AGENTS.md` template no longer names model versions**, and carries its own revision number. `histos doctor` asks you to copy it only when its text changes, not with every version of Histos; it asks once more this time.
 - **With `yolo --run`, a card that depends on a code card waits until that card's branch is merged.** Before, approving one by hand let the next card start without its code. `histos yolo status` names the branch to merge.
 
 ### Fixed
@@ -22,6 +25,8 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.
 - **Without `--run`, a session that reached the budget reserve never stopped:** with nothing under way, `yolo next` answered `wait` for ever. It now stops with `budget`.
 - **Transcripts with a path over 260 characters were skipped on Windows**, without a word.
+- **Dates without quotes in a card's frontmatter were refused.** Another program can rewrite a card and drop the quotes; `validate` then failed and Histos kept saving it that way. They're read as text now.
+- **The "parked" note stayed on a card after it was finished**, and `histos context` showed it to the next agent as if it were a rejection. It goes away when the card is proposed or approved.
 
 ## [4.0.2] - 2026-12-24
 
