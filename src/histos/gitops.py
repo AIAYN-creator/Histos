@@ -46,7 +46,8 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
         raise HistosError(f"gitops: 'git {args[0] if args else ''}' isn't allowed")
     if FORBIDDEN_FLAGS.intersection(args):
         raise HistosError(f"gitops: forbidden flag in 'git {' '.join(args)}'")
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, shell=False)
+    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, shell=False,
+                            encoding="utf-8", errors="replace")  # git speaks UTF-8, whatever the console uses
     if check and result.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {(result.stderr or result.stdout).strip()}")
     return result
@@ -72,6 +73,12 @@ def _exists(repo: Path, branch: str) -> bool:
 
 def is_clean(repo: Path) -> bool:
     return _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+def changed_paths(repo: Path) -> list[str]:
+    """Every file that isn't as the last commit has it, new ones included (read only)."""
+    fields = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").stdout.split("\0")
+    return [f[3:] for f in fields if f]
 
 
 def assert_clean(repo: Path) -> None:
