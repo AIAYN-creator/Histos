@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, operations, pauses, plans, tokens, undo, validation
+from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, operations, pauses, plans, tokens, undo, validation, yolo
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -240,6 +240,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
         data = operations._load_valid(vault_root)
+        session = yolo.active_session(vault_root)  # a broken yolo state stops here, before any write
     except canvas.HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -286,6 +287,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
             meta.pop(operations.WORKER_KEY, None)
         frontmatter.write(md_path, meta, body)
         events.emit("assigned", card=card_id, by=args.by, takeover=previous is not None, previous_worker=previous)
+        yolo.record_builder(vault_root, session, card_id, args.worker)
         worker = f", worker={args.worker}" if args.worker else ""
         taken = f" -- taken over from {previous}" if previous else ""
         print(f"'{card_id}' -> In progress (assigned_to={args.by}{worker}){taken}")

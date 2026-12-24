@@ -324,10 +324,6 @@ def _hand_over(vault_root: Path, state: dict) -> None:
         result = yolo_ops.cli(vault_root, "assign", card_id, "--worker", fresh, "--takeover")
         if result.code != 0:
             raise HistosError(result.err.strip() or f"can't hand '{card_id}' over")
-        with lock.vault_lock(vault_root, "yolo resume", actor="human"):
-            st = yolo_ops.read_state(vault_root)
-            yolo.card_entry(st, card_id)["builders"].append(fresh)
-            yolo.save(vault_root, st)
 
 
 def cmd_yolo(args: argparse.Namespace) -> int:

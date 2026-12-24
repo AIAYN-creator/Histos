@@ -72,6 +72,23 @@ def _worker_of(vault_root: Path, card: dict) -> str | None:
     return frontmatter.read(path)[0].get(operations.WORKER_KEY) if path.exists() else None
 
 
+def _taken_by(vault_root: Path, state: dict, data: dict) -> dict[str, str]:
+    """Without --run: the cards under way that one of the session's own identities holds or
+    proposed, even if the state doesn't list them -- a proposal left by a previous session, or by
+    a version that didn't record them. With --run the state always lists them."""
+    if state.get("run"):
+        return {}
+    makers = {i for role in ("builder", "orchestrator") for i in state["roles"].get(role, [])}
+    taken = {}
+    for card in canvas.cards(data):
+        if card["color"] not in (canvas.IN_PROGRESS, canvas.PENDING_REVIEW):
+            continue
+        holder = _worker_of(vault_root, card)  # propose keeps the worker, so it covers both states
+        if holder in makers:
+            taken[card["id"]] = holder
+    return taken
+
+
 def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identity: str | None = None,
            busy: frozenset[str] | set[str] = frozenset(), budget: str = yolo_budget.OK) -> Action:
     if state.get("status") != yolo.STATUS_RUNNING:
@@ -85,7 +102,8 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     role = session.role_of(as_identity) if as_identity else None
     can_build = as_identity is None or role in ("builder", "orchestrator")
     can_review = as_identity is None or role in ("reviewer", "orchestrator")
-    mine = set(state.get("cards") or {})
+    taken = _taken_by(vault_root, state, data)
+    mine = set(state.get("cards") or {}) | set(taken)
     parked = yolo.parked_ids(state)
     order = _ordered(vault_root, data)
     color = {c["id"]: c["color"] for c in canvas.cards(data)}
@@ -94,7 +112,7 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
         for card_id in order:
             if card_id in mine and card_id not in busy and card_id not in parked \
                     and color.get(card_id) == canvas.PENDING_REVIEW:
-                if as_identity and as_identity in session.builders_of(card_id):
+                if as_identity and (as_identity in session.builders_of(card_id) or as_identity == taken.get(card_id)):
                     continue
                 return Action(REVIEW, card_id)
 
