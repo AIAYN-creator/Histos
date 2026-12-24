@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import statistics
 import sys
 
 from .. import estimates, operations, report
@@ -32,6 +33,7 @@ def cmd_estimate(args: argparse.Namespace) -> int:
     else:
         report = operations.coverage()
     if not report.samples:
+        _human(report.human)
         print("no closed cards yet: estimates start after the first approvals with histos 3.1+")
         for entry in report.skipped:
             print(f"skipped: {entry}")
@@ -54,12 +56,21 @@ def cmd_estimate(args: argparse.Namespace) -> int:
     print(f"\nOpen cards with an estimate right now: agent {report.open_with_agent} of {report.open_cards}, "
           f"review {report.open_with_review} of {report.open_cards}")
 
+    _human(report.human)
     if report.outliers:
         print(f"\nAgent time over {estimates.OUTLIER_AGENT_HOURS // 24} days (forgotten In progress?)")
         for s in report.outliers:
             vault = report.vault_names.get(s.vault, s.vault)
             print(f"  {vault} · {s.card}: {s.agent_hours / 24:.1f} days")
     return 0
+
+
+def _human(tasks: list) -> None:
+    """The tasks the human closed with `done`: listed apart, since no agent estimate uses them."""
+    if tasks:
+        hours = [t.hours for t in tasks if t.hours is not None]
+        usual = f"median {statistics.median(hours):.2f} h, from {len(hours)}" if hours else "no data"
+        print(f"\nHuman tasks closed: {len(tasks)} ({usual})")
 
 
 def _table(title: str, groups: list[tuple]) -> None:

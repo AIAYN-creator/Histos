@@ -39,6 +39,7 @@ _LEGACY_PROPOSALS_DIR = "propuestas"
 _LEGACY_APPROVED_DIR = "aprobados"
 # Who works an In progress card ('parent', 'sub-cap3'...), set by `assign --worker`.
 WORKER_KEY = "worker"
+ASSIGNED_KEY = "assigned_to"  # "agent" or "human", set by `assign --by`
 APPROVED_MODEL_KEY = "approved_model"
 APPROVED_EXECUTOR_KEY = "approved_executor"
 # Last evals run on a proposal for the card -- written by propose, see the frontmatter schema.
@@ -248,6 +249,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+@history.snapshot()  # one read of the logs, for the agents' cards and the human's
 def refresh_estimates(vault_root: Path, data: dict, *, aliases: dict[str, str] | None = None) -> dict[str, estimates.CardEstimate]:
     """Estimates every open card from the history of all the registered vaults (read once) and
     keeps each card's frontmatter up to date: `estimate` (the detail) and `estimated_duration_hours`
@@ -276,7 +278,8 @@ def refresh_estimates(vault_root: Path, data: dict, *, aliases: dict[str, str] |
     return result
 
 
-def estimate_open_cards(vault_root: Path, data: dict, rows: list[estimates.Row], *, aliases: dict[str, str] | None = None) -> list[tuple]:
+def estimate_open_cards(vault_root: Path, data: dict, rows: list[estimates.Row], *, aliases: dict[str, str] | None = None,
+                        home: Path | None = None) -> list[tuple]:
     """Read-only: for each open (not Approved) card, `(card, md_path, meta, body, estimate)` --
     the same figures `status` shows. Nothing is written; refresh_estimates stores them, and the
     coverage report only counts them."""
@@ -292,11 +295,16 @@ def estimate_open_cards(vault_root: Path, data: dict, rows: list[estimates.Row],
         declared.setdefault(edge["toNode"], set()).add(edge["fromNode"])
 
     result = []
+    human = None  # worked out for the first card of the human's, if there is one
     for card in canvas.cards(data):
         if card["color"] == canvas.APPROVED:
             continue
         md_path = canvas.card_file_path(vault_root, card)
         meta, body = frontmatter.read(md_path) if md_path.exists() else ({}, "")
+        if meta.get(ASSIGNED_KEY) == APPROVED_BY_HUMAN:
+            human = human or estimates.Human(history.human_median(home))
+            result.append((card, md_path, meta, body, estimates.CardEstimate(agent=human, review=human)))
+            continue
         dependencies = declared.get(card["id"], set()) | set(meta.get(IMPLIED_DEPENDENCIES_KEY) or [])
         card_estimate = estimates.for_card(
             rows,
@@ -324,8 +332,10 @@ class Coverage:
     outliers: list[history.Sample] = field(default_factory=list)
     models: list[tuple[str, int]] = field(default_factory=list)
     executors: list[tuple[str, int]] = field(default_factory=list)
+    human: list[history.HumanTask] = field(default_factory=list)  # closed with `done`; no estimate uses them
 
 
+@history.snapshot()  # one read of the logs, for the agents' cards and the human's
 def coverage(home: Optional[Path] = None, *, aliases: dict[str, str] | None = None) -> Coverage:
     """Read-only: how many closed cards each estimate group has, and how many open cards of ALL the
     registered vaults would get an estimate right now. Takes no lock and writes nothing. Vaults
@@ -344,7 +354,7 @@ def coverage(home: Optional[Path] = None, *, aliases: dict[str, str] | None = No
                       agent=estimates.agent_coverage(rows), review=estimates.review_coverage(rows),
                       outliers=estimates.outliers(found),
                       models=estimates.agent_model_coverage(rows, aliases=aliases),
-                      executors=estimates.agent_executor_coverage(rows))
+                      executors=estimates.agent_executor_coverage(rows), human=history.read_human(home))
     seen: set[Path] = set()
     for vault_root in history.registered_vaults(home):
         if vault_root.resolve() in seen:
@@ -352,10 +362,12 @@ def coverage(home: Optional[Path] = None, *, aliases: dict[str, str] | None = No
         seen.add(vault_root.resolve())
         try:
             data = canvas.load(vault_root)
-            cards = estimate_open_cards(vault_root, data, rows)
+            cards = estimate_open_cards(vault_root, data, rows, home=home)
         except (canvas.HistosError, OSError, ValueError, KeyError):
             continue
         for *_, card_estimate in cards:
+            if isinstance(card_estimate.agent, estimates.Human):
+                continue  # not an agent's to estimate
             report.open_cards += 1
             report.open_with_agent += isinstance(card_estimate.agent, estimates.Estimate)
             report.open_with_review += isinstance(card_estimate.review, estimates.Estimate)

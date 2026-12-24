@@ -386,6 +386,7 @@ class _CardWindowState:
     agent_open: datetime | None = None
     implement_open: datetime | None = None
     state: str | None = None
+    by_human: bool = False
 
 
 def extract_working_windows(
@@ -436,7 +437,10 @@ def extract_working_windows(
         if isinstance(card_id, str) and card_id:
             st = state_of(card_id)
             if name == "assigned":
-                if data.get("takeover") and st.agent_open is not None:
+                st.by_human = data.get("by") == "human"
+                if st.by_human:  # the human works it: no agent stretch, so no tokens
+                    close_agent(card_id, st, ts)
+                elif data.get("takeover") and st.agent_open is not None:
                     close_agent(card_id, st, ts)
                     st.agent_open = ts
                 elif st.agent_open is None:
@@ -471,7 +475,7 @@ def extract_working_windows(
             old, new = t.get("from"), t.get("to")
             st = state_of(tcid)
             if new == history._IN_PROGRESS and old != history._IN_PROGRESS:
-                if st.agent_open is None:
+                if st.agent_open is None and not st.by_human:
                     st.agent_open = ts
             if old == history._IN_PROGRESS and new != history._IN_PROGRESS:
                 close_agent(tcid, st, ts)

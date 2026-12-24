@@ -171,7 +171,14 @@ def _update_legend(data: dict) -> bool:
 # ---- all together, inside the vault lock ---------------------------------------------------
 
 def _weights(vault_root: Path, data: dict, review_clock: str) -> tuple[dict[str, float], bool]:
-    from . import estimates, history, operations  # the command layer: imported only when painting
+    from . import history  # the command layer: imported only when painting
+
+    with history.snapshot():  # one read of the logs, for the agents' cards and the human's
+        return _weigh(vault_root, data, review_clock)
+
+
+def _weigh(vault_root: Path, data: dict, review_clock: str) -> tuple[dict[str, float], bool]:
+    from . import estimates, history, operations
 
     found, card_ids = history.read_all()
     rows = estimates.typed(found, card_ids)
@@ -183,6 +190,9 @@ def _weights(vault_root: Path, data: dict, review_clock: str) -> tuple[dict[str,
     fallback = statistics.median([estimates.agent_value(r.sample) + review_of(r.sample) for r in rows])
     weights: dict[str, float] = {}
     for card, _md, _meta, _body, est in operations.estimate_open_cards(vault_root, data, rows):
+        if isinstance(est.agent, estimates.Human):
+            weights[card["id"]] = fallback if est.agent.usual_hours is None else est.agent.usual_hours
+            continue
         agent = est.agent.median if isinstance(est.agent, estimates.Estimate) else None
         review_est = est.review
         if calendar:

@@ -50,6 +50,7 @@ REVERSIBLE_EVENTS = frozenset({
 
 HARD_BLOCKED_EVENTS = frozenset({
     "approved",
+    "done",
     "rejected",
     "guide_approved",
     "guide_rejected",
@@ -64,6 +65,7 @@ HARD_BLOCKED_EVENTS = frozenset({
 
 _DECISION_EVENTS = frozenset({
     "approved",
+    "done",
     "rejected",
     "guide_approved",
     "guide_rejected",

@@ -61,7 +61,7 @@ def test_the_desktop_app_ends_it_too(initialized_vault, monkeypatch):
 
 
 def test_every_decision_counts_and_nothing_else():
-    assert pauses.DECISIONS == {"approve", "reject", "retry", "accept-edit", "arrange",
+    assert pauses.DECISIONS == {"approve", "done", "reject", "retry", "accept-edit", "arrange",
                                 "guide approve", "guide reject", "plan approve", "plan reject"}
 
 

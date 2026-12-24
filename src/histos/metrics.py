@@ -89,6 +89,7 @@ class ProjectMetrics:
     by_executor: list[GroupStats] = field(default_factory=list)
     by_approver: list[GroupStats] = field(default_factory=list)
     by_reviewer_model: list[ReviewerModelStats] = field(default_factory=list)
+    human_tasks: list[history.HumanTask] = field(default_factory=list)  # closed with `done`
 
 
 def _by_reviewer_model(log_events: list[dict], aliases: dict[str, str] | None) -> list[ReviewerModelStats]:
@@ -269,10 +270,14 @@ def compute(
     initial_path: list[str] | None = None,
     tokens_summary: tokens.ProjectTokenSummary | None = None,
     aliases: dict[str, str] | None = None,
+    human_tasks: list[history.HumanTask] | None = None,
 ) -> ProjectMetrics:
     all_cards = canvas.cards(data)
     approved = [c for c in all_cards if c.get("color") == canvas.APPROVED]
     open_cards = [c for c in all_cards if c.get("color") != canvas.APPROVED]
+    total_approved = len(approved)
+    by_the_human = {t.card for t in human_tasks or []}  # their own section: they have no tier, model or evals
+    approved = [c for c in approved if c["id"] not in by_the_human]
 
     accuracy_cards: list[CardAccuracy] = []
     abs_errors: list[float] = []
@@ -371,7 +376,7 @@ def compute(
     return ProjectMetrics(
         vault_name=vault_name,
         total_cards=len(all_cards),
-        approved_cards=len(approved),
+        approved_cards=total_approved,
         open_cards=len(open_cards),
         total_agent_hours=round(sum(s.agent_hours for s in samples), 4),
         total_review_active_hours=round(sum(s.review_active_hours for s in samples), 4),
@@ -387,6 +392,7 @@ def compute(
         pert_critical_expected=cp_expected,
         pert_critical_sd=cp_sd,
         tokens=tokens_summary,
+        human_tasks=list(human_tasks or []),
     )
 
 
@@ -440,5 +446,5 @@ def from_vault(vault_root: Path, include_archived: bool = False, aliases: dict[s
     )
     return compute(
         vault_root.resolve().name, data, cards_meta, vault_samples, rows, log_events,
-        tokens_summary=tokens_summary, aliases=aliases,
+        tokens_summary=tokens_summary, aliases=aliases, human_tasks=history.human_tasks(vault_root),
     )

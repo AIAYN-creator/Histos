@@ -23,7 +23,7 @@ from . import events
 FILENAME = "pauses.jsonl"
 # The lock.locked commands that are a human decision -- the human is back.
 DECISIONS = frozenset({
-    "approve", "reject", "retry", "accept-edit", "arrange",
+    "approve", "done", "reject", "retry", "accept-edit", "arrange",
     "guide approve", "guide reject", "plan approve", "plan reject",
 })
 
