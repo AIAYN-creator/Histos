@@ -31,6 +31,22 @@ _BASE_DENY_RULES = [
 ]
 
 
+def typed_confirmation(what: str, expected: str, command: str, otherwise: str) -> bool:
+    """The human types `expected` in a real terminal. An agent runs commands without one, so it
+    can't do by accident what only the human may (a barrier, not an OS guarantee)."""
+    if not sys.stdin.isatty():
+        print(f"error: {command} needs an interactive terminal (only the human runs it)", file=sys.stderr)
+        return False
+    try:
+        typed = input(f"Type {what} ({expected}) to confirm: ").strip()
+    except EOFError:
+        return False
+    if typed != expected:
+        print(f"error: that isn't {what} -- {otherwise}", file=sys.stderr)
+        return False
+    return True
+
+
 def _permission_path(path: Path) -> str:
     """Converts an absolute filesystem path to Claude Code's `//...` absolute-path
     permission-rule syntax (settings.json permissions.deny). Windows paths are normalized
