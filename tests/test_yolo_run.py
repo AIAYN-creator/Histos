@@ -116,6 +116,7 @@ def test_a_whole_session_integrates_every_card_on_the_parallel_branch(env, monke
     assert set(colors(vault).values()) == {canvas.APPROVED}
     state = archived(vault)
     assert state["status"] == "finished" and state["stop_reason"] == "backlog_empty"
+    assert run(monkeypatch, vault, "validate") == 0
     assert yolo.load(vault) is None
     assert git(repo, "rev-parse", "main") == main_before
     assert git(repo, "ls-remote", "origin", "refs/heads/main").split()[0] == main_before

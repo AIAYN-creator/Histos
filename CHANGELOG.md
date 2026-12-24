@@ -26,6 +26,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- **After a `yolo --run` session, `histos validate` failed**: it refused the reviewer's name in the cards it had approved (`agent:gemini:review:1`).
 - **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.
 - **Without `--run`, a session that reached the budget reserve never stopped:** with nothing under way, `yolo next` answered `wait` for ever. It now stops with `budget`.
 - **Transcripts with a path over 260 characters were skipped on Windows**, without a word.
