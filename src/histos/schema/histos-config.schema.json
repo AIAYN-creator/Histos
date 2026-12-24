@@ -115,7 +115,8 @@
         "input_per_1m": { "type": "number", "minimum": 0 },
         "output_per_1m": { "type": "number", "minimum": 0 },
         "cache_write_per_1m": { "type": "number", "minimum": 0 },
-        "cache_read_per_1m": { "type": "number", "minimum": 0 }
+        "cache_read_per_1m": { "type": "number", "minimum": 0 },
+        "cache_write_1h_per_1m": { "type": "number", "minimum": 0, "description": "Writes to the 1-hour cache. Without it, cache_write_per_1m is used and the cost is marked approximate." }
       }
     },
     "executorEntry": {

@@ -34,6 +34,7 @@ from .commands.review import (
 )
 from .commands.plans import cmd_plan
 from .commands.yolo import cmd_yolo
+from .commands.prices import cmd_prices
 from .commands.routing import cmd_classify, cmd_context, cmd_guide, cmd_implement, cmd_model
 from .commands.tasks import cmd_done
 
@@ -157,6 +158,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", help="what came out of it; added to the card as '## Done (date)'")
     p.add_argument("--hours", type=float, metavar="N", help="what it took you; without it, 'no data'")
     p.set_defaults(func=cmd_done)
+
+    p = sub.add_parser("prices", help="the token prices in force; 'prices update' (human) downloads the public list")
+    p.add_argument("action", nargs="?", choices=["update"],
+                   help="download the list, see what changes and confirm; the only command that uses the network")
+    p.set_defaults(func=cmd_prices)
 
     p = sub.add_parser("reject", help="discards the pending proposal")
     p.add_argument("id")

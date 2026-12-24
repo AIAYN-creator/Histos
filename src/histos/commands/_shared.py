@@ -31,11 +31,18 @@ _BASE_DENY_RULES = [
 ]
 
 
+def has_terminal(command: str) -> bool:
+    """Whether a person can answer. An agent runs commands without a terminal, so it can't do by
+    accident what only the human may (a barrier, not an OS guarantee)."""
+    if sys.stdin.isatty():
+        return True
+    print(f"error: {command} needs an interactive terminal (only the human runs it)", file=sys.stderr)
+    return False
+
+
 def typed_confirmation(what: str, expected: str, command: str, otherwise: str) -> bool:
-    """The human types `expected` in a real terminal. An agent runs commands without one, so it
-    can't do by accident what only the human may (a barrier, not an OS guarantee)."""
-    if not sys.stdin.isatty():
-        print(f"error: {command} needs an interactive terminal (only the human runs it)", file=sys.stderr)
+    """The human types `expected` in a real terminal."""
+    if not has_terminal(command):
         return False
     try:
         typed = input(f"Type {what} ({expected}) to confirm: ").strip()

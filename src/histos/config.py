@@ -61,6 +61,7 @@ class TokenPricingConfig:
     output_per_1m: float = 0.0
     cache_write_per_1m: float = 0.0
     cache_read_per_1m: float = 0.0
+    cache_write_1h_per_1m: float | None = None  # without it the 5-minute rate is used, as approximate
 
 
 @dataclass
@@ -224,6 +225,7 @@ def _build(raw: dict) -> Config:
             output_per_1m=float(rates.get("output_per_1m", 0.0)),
             cache_write_per_1m=float(rates.get("cache_write_per_1m", 0.0)),
             cache_read_per_1m=float(rates.get("cache_read_per_1m", 0.0)),
+            cache_write_1h_per_1m=rates.get("cache_write_1h_per_1m"),
         )
         for model, rates in tp_raw.items()
     }

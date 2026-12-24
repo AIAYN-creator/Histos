@@ -13,9 +13,12 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 - **`yolo start --until 07:00`**: past that time no new card is handed out, what's under way finishes, and the session stops with `deadline`. `yolo resume` takes `--until` or `--no-until`.
 - **`histos describe --clear-note`** removes the note a parked card kept, and `histos doctor` points out the ones left by earlier versions. It never removes a rejection's note.
 - **`histos done <id> [--note] [--hours]`**: closes a task you did yourself, such as a lab experiment, without a document to propose. Only for cards assigned with `--by human`, and it asks you to type the card's name. `status`, `estimate --coverage` and `report` list these tasks apart from the agents'.
+- **`histos prices update`** downloads the public price list of the Claude, Gemini and OpenAI models, shows what changes and asks you to confirm; `histos prices` shows the ones in force. Each message is priced with the price of its day. It is the only command that uses the network.
+- **Prices of the Claude 5 models**, built in: their cost no longer comes out empty, and a yolo budget only in dollars works with them.
 
 ### Changed
 
+- **The cost tells the 1-hour cache from the 5-minute one**, which is cheaper, and is labelled `API-equivalent`, with `~` when part of it is assumed. `token_pricing` takes `cache_write_1h_per_1m`.
 - **`classify` looks at how much a card asks for:** a short card with five or more things in its `done_when` no longer comes out `fast`, and `classify` suggests splitting it (`done_when_items`). New vaults have the rule; in the others, `histos doctor` gives you the line to add.
 - **The `AGENTS.md` template no longer names model versions**, and carries its own revision number. `histos doctor` asks you to copy it only when its text changes, not with every version of Histos; it asks once more this time.
 - **A card assigned with `--by human` gets no tokens**: an agent working on something else at the same time no longer charges them to it.

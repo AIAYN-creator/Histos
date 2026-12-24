@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-from . import config, tokens
+from . import config, prices, tokens
 
 OK = "ok"
 RESERVE = "reserve"      # no new cards: only what's under way may finish
@@ -28,7 +28,7 @@ DEFAULT_RESERVE_PCT = 10
 class Usage:
     tokens: int
     usd: float
-    unpriced: bool  # some usage had no price in token_pricing
+    unpriced: bool  # some usage had no price (prices.py)
 
 
 SCRATCH_PREFIX = "histos-yolo-"  # the folder a non-code worker runs in: tempdir/histos-yolo-XXXX
@@ -84,7 +84,7 @@ def measure(vault_root: Path, started_at: str, sources: Iterable, *, until: str 
     since = datetime.fromisoformat(started_at)
     end = datetime.fromisoformat(until) if until else None
     cfg = config.load(vault_root)
-    table = tokens._build_pricing_table(cfg.token_pricing if cfg else None)
+    book = prices.book(cfg.token_pricing if cfg else None)
     total, usd, unpriced = 0, 0.0, False
     for source in sources:
         for record in source.read_records():
@@ -92,11 +92,11 @@ def measure(vault_root: Path, started_at: str, sources: Iterable, *, until: str 
                 continue
             total += (record.input_tokens + record.output_tokens
                       + record.cache_creation_tokens + record.cache_read_tokens)
-            cost = tokens.record_cost_usd(record, table)
+            cost = book.cost(record)
             if cost is None:
                 unpriced = True
             else:
-                usd += cost
+                usd += cost.usd
     return Usage(total, round(usd, 6), unpriced)
 
 

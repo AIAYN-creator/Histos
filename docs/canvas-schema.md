@@ -169,7 +169,9 @@ human_only: ["dec-*"]        # optional: cards no yolo reviewer can approve or r
 
 **`notifications`** (optional): `{ enabled: boolean }` (default: `true`). When set to `false`, desktop notifications are muted for all card transitions in this vault. Notifications can also be controlled globally via `histos notify [--on | --off | --status]` or the `HISTOS_NO_NOTIFY=1` environment variable.
 
-**`token_pricing`** and **`token_logs`** (optional, v3.4): `token_pricing` maps model names to per-1M-token USD rates (`input_per_1m`, `output_per_1m`, `cache_write_per_1m`, `cache_read_per_1m`) for `histos status` and `histos report`, overriding built-in defaults (missing rates keep token counts with unknown USD cost). `token_logs` lists additional local JSONL transcript files or folders beyond Claude Code's local session logs (`HISTOS_TOKEN_LOGS` overrides/adds paths from the environment).
+**`token_pricing`** and **`token_logs`** (optional, v3.4): `token_pricing` maps model names to per-1M-token USD rates (`input_per_1m`, `output_per_1m`, `cache_write_per_1m`, `cache_read_per_1m`, and since v4.0.3 `cache_write_1h_per_1m`) for `histos status` and `histos report`, overriding built-in defaults (missing rates keep token counts with unknown USD cost). `token_logs` lists additional local JSONL transcript files or folders beyond Claude Code's local session logs (`HISTOS_TOKEN_LOGS` overrides/adds paths from the environment).
+
+**`~/.histos/prices.json`** (v4.0.3) holds the prices `histos prices update` downloaded, for every vault: `source`, `fetched_at` (the last good download) and, for each model, its prices with the day each is known `from`. A new price is added and the old one stays, so each message is priced with the one of its day. A cost uses `token_pricing` first, then this file, then the built-in table.
 
 **`model_aliases`** (optional, v3.4): object mapping alternative model names (`"alias": "Canonical Name"`) so equivalent variants like `'Opus 5.5'` and `'Claude Opus 5.5'` aggregate together in `estimate --coverage`, `status`, and `report` without rewriting `events.jsonl` or card frontmatter.
 

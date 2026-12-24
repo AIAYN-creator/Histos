@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from . import canvas, checks, config, evals, events, frontmatter, operations, pauses, validation
+from . import canvas, checks, config, evals, events, frontmatter, operations, pauses, prices, validation
 
 # The template's revision goes up only when its text changes, so a new Histos with the same rules
 # doesn't ask anyone to copy the file again. Up to 4.0.2 the stamp was the version of Histos.
@@ -95,6 +95,19 @@ def _check_agents_md(vault_root: Path) -> Finding:
         return Finding("agents_md", "warn", f"AGENTS.md is revision {found}, the current rules are revision {installed}",
                        _COPY_TEMPLATE)
     return Finding("agents_md", "ok", f"AGENTS.md has the current rules (revision {found})")
+
+
+def _check_prices() -> Finding:
+    try:
+        listed = prices.load()
+    except canvas.HistosError as e:
+        return Finding("prices", "warn", str(e), "histos prices update")
+    if listed is None:
+        return Finding("prices", "ok", "token prices: the built-in table (histos prices update downloads newer ones)")
+    age = prices.age_days(listed)
+    if age > prices.STALE_DAYS:
+        return Finding("prices", "warn", f"the token prices were downloaded {age} days ago", "histos prices update")
+    return Finding("prices", "ok", f"token prices of {listed.fetched_at[:10]}")
 
 
 def _check_legend(data: dict) -> Finding:
@@ -338,5 +351,6 @@ def diagnose(vault_root: Path) -> DoctorResult:
     findings.append(_check_project_brief(vault_root, data))
     findings.append(_check_histos_home(vault_root))
     findings.append(_check_workers(vault_root))
+    findings.append(_check_prices())
     findings.append(_check_pause())
     return DoctorResult(vault_root=vault_root, findings=findings)
