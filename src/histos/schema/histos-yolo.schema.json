@@ -206,6 +206,11 @@
       "type": "boolean",
       "description": "Histos itself runs the loop with the registered workers (yolo start --run)."
     },
+    "human_only": {
+      "type": "array",
+      "description": "The config's human_only patterns when the session started. They hold until it ends, whatever the file says later.",
+      "items": { "type": "string" }
+    },
     "claude_sessions": {
       "type": "array",
       "description": "Without --run: the Claude Code sessions its identities worked from. The budget counts them whatever folder they were opened in.",

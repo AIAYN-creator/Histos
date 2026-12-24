@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, lock, operations, pauses, workers, yolo, yolo_budget, yolo_next, yolo_ops, yolo_summary
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, operations, pauses, workers, yolo, yolo_budget, yolo_next, yolo_ops, yolo_summary
 from ..errors import HistosError
 from ._shared import _vault_root
 
@@ -109,7 +109,7 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
         "stop_reason": None, "started_at": yolo.now(), "started_by": "human", "resumed_at": [],
         "repo": str(repo), "branch": args.branch, "base_commit": base, "run": bool(args.run),
         "roles": roles, "models": models, "budget": budget, "cards": {}, "parked": [], "repo_card": None,
-        "push_pending": False,
+        "push_pending": False, human_only.KEY: list(human_only.patterns(vault_root)),
     }
     try:
         gitops.ensure_session_branch(repo, args.branch, base)

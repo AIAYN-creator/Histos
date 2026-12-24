@@ -17,9 +17,10 @@ from . import config
 EVERYTHING = ("*",)
 
 
-def patterns(vault_root: Path) -> tuple[str, ...]:
+def patterns(vault_root: Path, key: str = "private") -> tuple[str, ...]:
     """Read on its own, not through config.load: a mistake elsewhere in the file must neither
-    break `status` nor uncover the cards. If `private` itself can't be read, every card is private."""
+    break `status` nor uncover the cards. If `private` itself can't be read, every card is private.
+    `human_only` is read the same way (`key`)."""
     try:
         text = config.config_path(vault_root).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -29,10 +30,10 @@ def patterns(vault_root: Path) -> tuple[str, ...]:
     try:
         raw = yaml.safe_load(text)
     except yaml.YAMLError:
-        return EVERYTHING if re.search(r"^private\s*:", text, re.MULTILINE) else ()
-    if not isinstance(raw, dict) or raw.get("private") is None:
+        return EVERYTHING if re.search(rf"^{key}\s*:", text, re.MULTILINE) else ()
+    if not isinstance(raw, dict) or raw.get(key) is None:
         return ()
-    found = raw["private"]
+    found = raw[key]
     if not isinstance(found, list) or not all(isinstance(p, str) and p for p in found):
         return EVERYTHING
     return tuple(found)

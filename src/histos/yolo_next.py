@@ -6,14 +6,15 @@ walks it. Same state, same answer -- --run is just a loop over it.
 
 `to_park` says which cards have to leave the session first: 3 attempts spent, 3 rejections by a
 reviewer, or a proposal that got no valid review in 3 tries (it stays a proposal, for the human).
-Both are counted from events.jsonl, so they hold in both modes.
+Both are counted from events.jsonl, so they hold in both modes. The proposal of a human_only card
+leaves too: only the human decides on it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import canvas, contract, critical, events, frontmatter, gitops, operations, private, yolo, yolo_budget
+from . import canvas, contract, critical, events, frontmatter, gitops, human_only, operations, private, yolo, yolo_budget
 from .errors import HistosError
 from .hostqueue import uses_repo
 
@@ -50,12 +51,16 @@ def to_park(vault_root: Path, state: dict, data: dict) -> list[tuple[str, str]]:
     log = events.read(vault_root)
     since = state["started_at"]
     parked = yolo.parked_ids(state)
+    humans = human_only.patterns(vault_root, state)
     out = []
     for card_id in state.get("cards") or {}:
         card = canvas.find_card(data, card_id)
         if card is None or card_id in parked:
             continue
         if card["color"] == canvas.PENDING_REVIEW:
+            if human_only.matches(card_id, humans):
+                out.append((card_id, human_only.KEY))
+                continue
             # No valid review in 3 tries (failed runs or invalid verdicts since the proposal): the
             # proposal waits for the human instead of being reviewed forever (pru-v400-clis-reales).
             if contract.attempts_used(log, card_id, role="reviewer", since=since) >= contract.MAX_ATTEMPTS:
@@ -110,6 +115,10 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     hidden = private.patterns(vault_root)
     # A private card is the human's: an agent can't read it, so it can't build or review it either.
     parked = yolo.parked_ids(state) | {c["id"] for c in canvas.cards(data) if private.matches(c["id"], hidden)}
+    # A human_only card is built like any other, but its proposal is never handed out for review.
+    humans = human_only.patterns(vault_root, state)
+    parked |= {c["id"] for c in canvas.cards(data)
+               if c["color"] == canvas.PENDING_REVIEW and human_only.matches(c["id"], humans)}
     order = _ordered(vault_root, data)
     color = {c["id"]: c["color"] for c in canvas.cards(data)}
 
