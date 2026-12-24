@@ -32,6 +32,11 @@
         "enabled": { "type": "boolean" }
       }
     },
+    "private": {
+      "description": "Card id patterns (shell style, e.g. eva-*) whose content agents don't see: status and context show only their id and state, and yolo never hands them out.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9_*?\\[\\]!-]+$" }
+    },
     "token_pricing": {
       "description": "Optional per-model USD pricing per 1M tokens, overriding built-in defaults.",
       "type": "object",

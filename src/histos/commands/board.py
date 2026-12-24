@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, operations, pauses, plans, tokens, undo, validation, yolo
+from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, operations, pauses, plans, private, tokens, undo, validation, yolo
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -366,11 +366,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
+    hidden = private.patterns(vault_root)
     for group in result.groups:
         by_agents = sum(1 for c in group.cards if (c.approved_by or "").startswith(operations.AGENT_PREFIX))
         agents_note = f", {by_agents} by agents" if by_agents else ""
         print(f"{group.label} ({len(group.cards)}{agents_note})")
         for c in group.cards:
+            if private.matches(c.id, hidden):
+                print(f"  - {c.id}  (private)")
+                continue
             desc = f"  -- {c.description}" if c.description else ""
             worker = f" [{c.worker}]" if c.worker else ""
             routing = _routing_label(c)

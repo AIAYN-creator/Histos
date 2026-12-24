@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import canvas, frontmatter, guides, operations
+from . import canvas, frontmatter, guides, operations, private
 
 # Proposals per cycle when evals keep failing -- so an unattended agent doesn't burn tokens forever.
 MAX_ATTEMPTS = 3
@@ -41,9 +41,10 @@ def read_card(vault_root: Path, card: dict) -> tuple[dict, str]:
 
 
 def render_card(vault_root: Path, card: dict, label: str, with_feedback: bool = False) -> str:
-    meta, body = read_card(vault_root, card)
-
     parts = [f"## {label}: {card['id']} ({operations.STATE_NAMES[card['color']]})"]
+    if private.is_private(vault_root, card["id"]):
+        return "\n\n".join([*parts, "Private card: its content is for the human only."])
+    meta, body = read_card(vault_root, card)
     if meta.get("description"):
         parts.append(f"Description: {meta['description']}")
     if meta.get(operations.DONE_WHEN_KEY):
