@@ -2,6 +2,13 @@
 
 All notable changes to Histos. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each released version has its [GitHub Release](https://github.com/AIAYN-creator/Histos/releases) with the desktop app attached.
 
+## [Unreleased]
+
+### Fixed
+
+- **Tokens were counted several times.** Claude Code writes one line per block of an answer and repeats its usage on each, and Histos added them all: about 2.5 times the real figure on the machine where it was found. Each answer now counts once in `status`, `report`, the cost and the yolo budget. **A `--budget-tokens` you tuned with the old figures now lasts about twice as long: lower it.** Yolo sessions that already ended keep the figure they recorded.
+- **Transcripts with a path over 260 characters were skipped on Windows**, without a word.
+
 ## [4.0.2] - 2026-12-24
 
 What the first real yolo sessions without `--run` asked for.

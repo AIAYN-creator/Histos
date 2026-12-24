@@ -15,6 +15,18 @@ from .errors import HistosError
 _REPLACE_RETRY_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
 
 
+def long_path(path: Path) -> Path:
+    """`path` in the form Windows opens past 260 characters (`\\\\?\\C:\\...`). Elsewhere, as it is."""
+    if os.name != "nt":
+        return path
+    full = os.path.abspath(path)
+    if full.startswith("\\\\?\\"):
+        return Path(full)
+    if full.startswith("\\\\"):  # a network share, server and folder
+        return Path("\\\\?\\UNC\\" + full[2:])
+    return Path("\\\\?\\" + full)
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """Same bytes as `path.write_text(text, encoding="utf-8")` (text mode, so CRLF on Windows),
     written to a temp file in the same folder and swapped in with os.replace."""
