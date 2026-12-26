@@ -67,6 +67,7 @@ Every `done_when` must be checkable. No tiers in the plan. After a rejection, `p
 
 Only the human starts a yolo session (`histos yolo start`); never start, resume or stop one yourself. Inside one:
 - **Walking it with the human's identities:** ask `histos yolo next --as <id>` for the one next action and do just that. A builder that can't finish its card sets it aside with `histos yolo park <id> --as <id> --reason "..."`. A reviewer decides with `histos yolo review <id> --reviewer <id> --approve`, or `--reject --feedback "..."`; never review a card you built.
+- **Changing course** (only if `histos yolo status` shows a "board changes" line, and only the orchestrator): when a result makes a card pointless or asks for new ones, `histos yolo replan <id> --as <id> --reason "..."` with `--new --title "..." --done-when "..." [--depends-on ID...]`, `--depends-on ID...`, `--remove ID...` or `--retire`. This replaces `--authorized` there. The reason says which result changed the plan. Never replan to get round a check a card didn't pass: that goes to the human, with `park`. A change to `PROJECT.md` still needs `guide propose`.
 - **Run by Histos** (`HISTOS_YOLO=1` in your environment): Histos commits, proposes and integrates. Don't run git or histos, don't touch the vault, and end your answer with `## Output` as the prompt says.
 
 ## Commands
@@ -91,4 +92,4 @@ histos guide propose PROJECT.md|ARCHITECTURE.md --file <draft>
 
 `histos <command> --help` for details.
 
-<!-- histos-template-revision: 2 -->
+<!-- histos-template-revision: 3 -->

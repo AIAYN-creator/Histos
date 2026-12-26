@@ -147,7 +147,8 @@ def notify_stopped(vault_root: Path, state: dict) -> None:
         s = yolo_summary.build(vault_root, state)
         reason = s.reason[:1].upper() + s.reason[1:]
         notify.notify(f"Histos yolo: {vault_root.resolve().name}",
-                      f"{reason}. {len(s.approved)} approved, {len(s.parked)} parked.", vault_root=vault_root)
+                      f"{reason}. {len(s.approved)} approved, {len(s.parked)} parked"
+                      + (f", {len(s.replanned)} board changes" if s.replanned else "") + ".", vault_root=vault_root)
     except Exception:  # noqa: BLE001 -- best effort
         pass
 

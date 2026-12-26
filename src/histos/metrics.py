@@ -409,7 +409,7 @@ def _merge_archived_canvas(vault_root: Path, data: dict) -> dict:
     seen_nodes = {n.get("id") for n in nodes}
     seen_edges = {e.get("id") for e in edges}
     for path in sorted(vault_root.glob("*.canvas")):
-        if path.name == canvas.CANVAS_FILENAME:
+        if path.name in (canvas.CANVAS_FILENAME, canvas.RETIRED_FILENAME):
             continue
         try:
             extra = json.loads(path.read_text(encoding="utf-8"))

@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, mirror, notify, operations, oracle, pauses, vault_sync, workers
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, mirror, notify, operations, oracle, pauses, replan, vault_sync, workers
 from .. import yolo, yolo_budget, yolo_edits, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
 from ..hostqueue import REPO_TYPES
@@ -127,6 +127,9 @@ def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = Fals
                           "or 'histos yolo stop --finish' to close it")
     if not scheduled and pauses.current() is not None:  # scheduled: you're away, that's the point
         raise HistosError("a review pause is on -- end it before starting yolo")
+    if args.run and args.allow_replan is not None:
+        raise HistosError("--allow-replan is for sessions without --run: Histos's own workers can't change the board")
+    changes = replan.allowance(args.allow_replan)
     if args.branch in gitops.PROTECTED:
         raise HistosError(f"'{args.branch}' can't be the yolo branch")
     repo = Path(args.repo).resolve()
@@ -154,7 +157,7 @@ def _prepare(vault_root: Path, args, begins: datetime, *, scheduled: bool = Fals
     gitops.assert_clean(repo)
     base = gitops.head(repo)
     return {"repo": repo, "base": base, "models": models, "budget": budget, "roles": roles, "until": until,
-            "oracle": oracle}
+            "oracle": oracle, "replan": changes}
 
 
 def _open(vault_root: Path, args, plan: dict, humans: tuple[str, ...], record: dict | None = None) -> dict:
@@ -170,7 +173,10 @@ def _open(vault_root: Path, args, plan: dict, humans: tuple[str, ...], record: d
     fixed = {k: v for k, v in (("reviewer_model", args.reviewer_model), ("until", plan["until"])) if v}
     if plan["oracle"]:
         state["oracle"] = plan["oracle"]
-    state.update(fixed)
+    if plan["replan"]:
+        state[replan.KEY] = plan["replan"]
+        fixed["allow_replan"] = plan["replan"]["max"]
+    state.update({k: v for k, v in fixed.items() if k != "allow_replan"})
     came_from = gitops.current_branch(plan["repo"])
     gitops.ensure_session_branch(plan["repo"], args.branch, plan["base"])
     if args.run and (plan["oracle"] or {}).get("command"):
@@ -396,6 +402,11 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
               else f"  time limit: no new cards after {at}")
     if s.get("reviewer_model"):
         print(f"  reviewer model: {s['reviewer_model']}")
+    if s.get(replan.KEY) and s["status"] == yolo.STATUS_RUNNING:
+        made = replan.changes(s)
+        print(f"  board changes: {len(made)} of {s[replan.KEY]['max']}")
+        for change in made:
+            print(f"    - {replan.describe(change)}")
     if s.get("repo_card"):
         print(f"  working tree owned by: {s['repo_card']}")
     for card_id, entry in (s.get("cards") or {}).items():
@@ -462,6 +473,35 @@ def cmd_yolo_park(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_yolo_replan(args: argparse.Namespace) -> int:
+    vault_root = _vault_root()
+    card_id, who, why = args.id, args.as_identity, args.reason.strip()
+    try:
+        if not args.new and (args.title or args.done_when or args.description):
+            raise HistosError("--title, --done-when and --description are for a --new card")
+        if args.depends_on and (args.retire or args.remove):
+            raise HistosError("--depends-on doesn't go with --retire or --remove: one change at a time")
+        if not (args.new or args.retire or args.remove or args.depends_on):
+            raise HistosError("say what changes: --new, --depends-on, --remove or --retire")
+        with lock.vault_lock(vault_root, f"yolo replan {card_id}", actor="agent"):
+            state = yolo_ops.read_state(vault_root)
+            if args.new:
+                change = replan.add(vault_root, state, card_id, who, why, title=args.title, done_when=args.done_when,
+                                    description=args.description, depends_on=args.depends_on)
+            elif args.retire:
+                change = replan.retire(vault_root, state, card_id, who, why)
+            elif args.remove:
+                change = replan.unlink(vault_root, state, card_id, who, why, args.remove)
+            else:
+                change = replan.link(vault_root, state, card_id, who, why, args.depends_on)
+            yolo.save(vault_root, state)
+    except HistosError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"{replan.describe(change)} (board change {len(replan.changes(state))} of {state[replan.KEY]['max']})")
+    return 0
+
+
 def cmd_yolo_resume(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
@@ -485,6 +525,9 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
             _check_sync(vault_root)
             if reviewer_model:
                 _check_reviewer_model(vault_root, reviewer_model)
+        more = replan.allowance(args.allow_replan)
+        if more and state.get("run"):
+            raise HistosError("--allow-replan is for sessions without --run")
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -498,6 +541,8 @@ def cmd_yolo_resume(args: argparse.Namespace) -> int:
         with lock.vault_lock(vault_root, "yolo resume", actor="human"):
             state = yolo_ops.read_state(vault_root)
             state["budget"] = _budget(args, state.get("budget"))
+            if more:
+                state[replan.KEY] = {**more, "changes": replan.changes(state)}
             state["status"], state["stop_reason"] = yolo.STATUS_RUNNING, None
             state.pop("until", None)
             state.update({k: v for k, v in (("reviewer_model", reviewer_model), ("until", until)) if v})
@@ -548,5 +593,5 @@ def cmd_yolo(args: argparse.Namespace) -> int:
     from .review import cmd_yolo_review
 
     handlers = {"start": cmd_yolo_start, "stop": cmd_yolo_stop, "status": cmd_yolo_status, "next": cmd_yolo_next,
-                "park": cmd_yolo_park, "resume": cmd_yolo_resume, "wait-start": cmd_yolo_wait_start, "review": cmd_yolo_review}
+                "park": cmd_yolo_park, "replan": cmd_yolo_replan, "resume": cmd_yolo_resume, "wait-start": cmd_yolo_wait_start, "review": cmd_yolo_review}
     return handlers[args.yolo_action](args)

@@ -151,7 +151,7 @@ def _unlink(vault_root, data: dict, card_id: str, removed: list[str]) -> int:
     by_id = {c["id"]: c for c in canvas.cards(data)}
     card = by_id[card_id]
     md_path = canvas.card_file_path(vault_root, card)
-    meta, body = frontmatter.read(md_path)
+    meta, _ = frontmatter.read(md_path)
     implied = list(meta.get(operations.IMPLIED_DEPENDENCIES_KEY) or [])
     arrows = {e["fromNode"] for e in canvas.incoming_edges(data, card_id)}
     for dep in removed:
@@ -164,18 +164,7 @@ def _unlink(vault_root, data: dict, card_id: str, removed: list[str]) -> int:
             return 1
 
     undo.stage(vault_root, [canvas.vault_canvas_path(vault_root), md_path])
-    data["edges"] = [e for e in data.get("edges", [])
-                     if not (e["toNode"] == card_id and e["fromNode"] in removed)]
-    if any(dep in implied for dep in removed):
-        kept = [d for d in implied if d not in removed]
-        if kept:
-            meta[operations.IMPLIED_DEPENDENCIES_KEY] = kept
-        else:
-            meta.pop(operations.IMPLIED_DEPENDENCIES_KEY, None)
-        frontmatter.write(md_path, meta, body)
-    canvas.recompute_blocked(data)
-    canvas.save(vault_root, data)
-    events.emit("dependency_removed", card=card_id, depends_on=list(removed))
+    operations.remove_dependencies(vault_root, data, card_id, removed)
     print(f"'{card_id}' no longer depends on: {', '.join(removed)}")
     return 0
 

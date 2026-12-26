@@ -207,6 +207,30 @@ def create_card(vault_root: Path, data: dict, card_id: str, title: str, *, descr
     return node
 
 
+def remove_dependencies(vault_root: Path, data: dict, card_id: str, removed: list[str]) -> None:
+    """Takes dependencies off a card, arrows and implied ones, and saves the board. Refuses, before
+    writing anything, one the card doesn't have. The caller decides whether it may."""
+    md_path = canvas.card_file_path(vault_root, canvas.find_card(data, card_id))
+    meta, body = frontmatter.read(md_path)
+    implied = list(meta.get(IMPLIED_DEPENDENCIES_KEY) or [])
+    arrows = {e["fromNode"] for e in canvas.incoming_edges(data, card_id)}
+    for dep in removed:
+        if dep not in arrows and dep not in implied:
+            raise canvas.HistosError(f"'{card_id}' doesn't depend on '{dep}'")
+    data["edges"] = [e for e in data.get("edges", [])
+                     if not (e["toNode"] == card_id and e["fromNode"] in removed)]
+    if any(dep in implied for dep in removed):
+        kept = [d for d in implied if d not in removed]
+        if kept:
+            meta[IMPLIED_DEPENDENCIES_KEY] = kept
+        else:
+            meta.pop(IMPLIED_DEPENDENCIES_KEY, None)
+        frontmatter.write(md_path, meta, body)
+    canvas.recompute_blocked(data)
+    canvas.save(vault_root, data)
+    events.emit("dependency_removed", card=card_id, depends_on=list(removed))
+
+
 @dataclass
 class CardSummary:
     id: str

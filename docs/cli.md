@@ -56,6 +56,11 @@ histos yolo wait-start                                  # (yolo without --run) b
                                                         # with --at starts; fails if it's cancelled
 histos yolo park cap1 --as b1 --reason "..."            # (builder) sets your card aside for the human, e.g. it
                                                         # needs PROJECT.md or a protected file
+histos yolo replan cap9 --as o1 --reason "..." --new --title "..." --done-when "..." [--depends-on ID...]
+histos yolo replan cap1 --as o1 --reason "..." --depends-on ID... | --remove ID... | --retire
+                                                        # (orchestrator, only in a session started with
+                                                        # --allow-replan) changes the board without asking;
+                                                        # a retired card moves to retired.canvas
 histos yolo status                                      # the session: cards, budget, branch, what's running; once it's over, the last one's summary
 ```
 
@@ -94,7 +99,10 @@ histos yolo start --repo ../app --budget-tokens 2000000 --run [--model reasoning
                                                         # and --reviewer and your agent walks it with 'yolo next'.
                                                         # --reviewer-model "Opus 5.5" fixes who reviews;
                                                         # --until 07:00 hands out no new card after that time;
-                                                        # --at 23:30 starts later: this terminal waits
+                                                        # --at 23:30 starts later: this terminal waits;
+                                                        # --allow-replan [N] (without --run) lets the
+                                                        # orchestrator add, relink and retire cards, up to N
+                                                        # changes (20)
 histos yolo stop [--finish]                             # stops it, or cancels a scheduled start (no terminal
                                                         # needed); --finish closes it for good
 histos yolo resume [--budget-tokens N] [--reviewer-model M]
