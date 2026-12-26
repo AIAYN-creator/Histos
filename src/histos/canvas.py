@@ -13,6 +13,7 @@ from .errors import HistosError
 from .fsutil import write_text_atomic
 
 CANVAS_FILENAME = "project.canvas"
+RETIRED_FILENAME = "retired.canvas"  # cards yolo took off the board (replan.py): never done work
 
 # Leyenda de estado (docs/canvas-schema.md)
 BLOCKED = "1"

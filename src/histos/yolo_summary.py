@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import events, operations, yolo
+from . import events, operations, replan, yolo
 
 REASONS = {
     yolo.BACKLOG_EMPTY: "finished: every card is approved",
@@ -33,6 +33,7 @@ class Summary:
     rejections: int
     left: list[dict]
     usage: dict | None             # tokens, usd, unpriced
+    replanned: tuple = ()          # board changes, with --allow-replan
 
 
 def reason_text(state: dict) -> str:
@@ -62,6 +63,7 @@ def build(vault_root: Path, state: dict) -> Summary:
         approved_by_human=human, parked=list(state.get("parked") or []),
         rejections=sum(1 for e in log if e.get("event") == "rejected"),
         left=list(state.get("left") or []), usage=state.get("usage"),
+        replanned=tuple(replan.changes(state)),
     )
 
 
@@ -112,6 +114,9 @@ def lines(s: Summary) -> list[str]:
     out.append(f"rejections: {s.rejections}")
     out.append(f"parked: {len(s.parked)}")
     out += [f"  - {p['card']}: {p['reason']}" for p in s.parked]
+    if s.replanned:
+        out.append(f"board changes: {len(s.replanned)}")
+        out += [f"  - {replan.describe(c)}" for c in s.replanned]
     parked = {p["card"] for p in s.parked}
     rest = [x for x in s.left if x["card"] not in parked]
     if rest:

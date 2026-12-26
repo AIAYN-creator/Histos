@@ -4,6 +4,14 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- **`yolo start --allow-replan [N]`** (`replan.py`): in a session without `--run`, the orchestrator may add cards, change dependencies and retire cards with `histos yolo replan`, up to N times (20) and always with a reason. Without the flag nothing changes. It can't touch a card under way, proposed or approved, retire one set aside for you or in `human_only`, or take a card out from behind a `human_only` one you haven't approved. Retired cards go to `retired.canvas`, and `yolo status` and the closing notification show every change.
+
+### Changed
+
+- **`AGENTS.md`, revision 3**, explains when an agent may replan. `doctor` asks vaults to copy it.
+
 ## [4.0.3] - 2026-12-26
 
 Token counts that match reality, yolo sessions with a schedule, and a first look at local models and a home server.

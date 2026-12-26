@@ -350,10 +350,11 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `worker_finished` | yolo runner, `execute_card` | the same, plus `outcome` (`success`, `failed`, `timeout`, or `unavailable`: its server didn't answer, which spends no attempt), `seconds`, `output` (size), `detail`, `tokens_per_sec` and `tokens` (`input`, `output`) when the worker reports them |
 | `oracle_finished` | yolo runner, after running `oracle.command` | `identity`, `outcome` (`success`, `failed`, `timeout`), `code`, `seconds`, `output` (size only) |
 | `output_rejected` | yolo runner, when a worker's output breaks the contract | `role`, `identity`, `reason` (`no_output_section`, `several_output_sections`, `empty`, `too_large`, `bad_verdict`, `missing_feedback`, `bad_blocks`, `no_blocks`, `not_written`, `not_writable`, `changed_in_tests`); never the output itself |
-| `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models`, `reviewer_model` and `until` if set |
+| `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models`, `reviewer_model`, `until` and `allow_replan` if set |
 | `yolo_resumed` | `yolo resume` (human) | `session` |
 | `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `dirty_tree`: the repository has changes Histos didn't make, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
 | `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, `context_too_big`, or the builder's) |
+| `yolo_replanned` | `yolo replan` | `by`, `action` (`add`, `link`, `unlink`, `retire`), `reason`, `depends_on` if any, and `setbacks` on a retired card that had them: how many of its attempts were rejected or failed. `add` and the dependency changes also record their usual event |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |

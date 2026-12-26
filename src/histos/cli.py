@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, context, mirror
+from . import __version__, context, mirror, replan
 from .commands._shared import _permission_path  # noqa: F401  (tests and the docs refer to it here)
 from .commands.board import (
     cmd_add_card,
@@ -328,6 +328,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--orchestrator", action="append", default=[], metavar="ID", help="without --run: the orchestrator identity")
     g.add_argument("--builder", action="append", default=[], metavar="ID", help="without --run: a builder identity; repeatable")
     g.add_argument("--reviewer", action="append", default=[], metavar="ID", help="without --run: a reviewer identity; repeatable")
+    g.add_argument("--allow-replan", type=int, nargs="?", const=replan.DEFAULT_MAX, default=None, metavar="N",
+                   help="without --run: the orchestrator may add, relink and retire cards, up to N changes "
+                        f"(default {replan.DEFAULT_MAX}); you see them all in 'yolo status'")
 
     g = yolo_sub.add_parser("stop", help="(human) stop the yolo session; it can be resumed")
     g.add_argument("--finish", action="store_true", help="close it for good (kept as .histos/yolo-<id>.json)")
@@ -344,10 +347,28 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--as", dest="as_identity", required=True, metavar="ID", help="your builder identity")
     g.add_argument("--reason", required=True)
 
+    g = yolo_sub.add_parser(
+        "replan",
+        help="(orchestrator, only with --allow-replan) add a card, change its dependencies or retire it, with a reason",
+    )
+    g.add_argument("id")
+    g.add_argument("--as", dest="as_identity", required=True, metavar="ID", help="your orchestrator identity")
+    g.add_argument("--reason", required=True, help="what changed in the project; the human reads it")
+    what = g.add_mutually_exclusive_group()
+    what.add_argument("--new", action="store_true", help="create the card (needs --title and --done-when)")
+    what.add_argument("--retire", action="store_true", help="take it off the board, into retired.canvas")
+    what.add_argument("--remove", nargs="+", metavar="ID", help="dependencies to take away")
+    g.add_argument("--depends-on", nargs="+", metavar="ID", help="dependencies to add, or those of a new card")
+    g.add_argument("--title", default=None)
+    g.add_argument("--done-when", default=None)
+    g.add_argument("--description", default=None)
+
     g = yolo_sub.add_parser("resume", help="(human, needs a terminal) pick a stopped or cut session up again")
     g.add_argument("--budget-tokens", type=int, default=None, help="raise the token budget")
     g.add_argument("--budget-usd", type=float, default=None, help="raise the USD budget")
     g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="change the model that reviews")
+    g.add_argument("--allow-replan", type=int, default=None, metavar="N",
+                   help="a new total of board changes for the session, those already made included")
     limit = g.add_mutually_exclusive_group()
     limit.add_argument("--until", default=None, metavar="HH:MM", help="a new time limit")
     limit.add_argument("--no-until", action="store_true", help="go on without a time limit")

@@ -246,6 +246,31 @@
       "description": "Without --run: the Claude Code sessions its identities worked from. The budget counts them whatever folder they were opened in.",
       "items": { "type": "string" }
     },
+    "replan": {
+      "type": "object",
+      "description": "Only if the human started the session with --allow-replan: how many times its orchestrator may change the board, and what it has changed.",
+      "required": ["max", "changes"],
+      "additionalProperties": false,
+      "properties": {
+        "max": { "type": "integer", "minimum": 1 },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["at", "by", "action", "card", "reason"],
+            "properties": {
+              "at": { "type": "string" },
+              "by": { "$ref": "#/$defs/identity" },
+              "action": { "enum": ["add", "link", "unlink", "retire"] },
+              "card": { "type": "string" },
+              "reason": { "type": "string", "minLength": 1 },
+              "depends_on": { "type": "array", "items": { "type": "string" } },
+              "setbacks": { "type": "integer", "minimum": 1, "description": "How many rejected or failed attempts a retired card had." }
+            }
+          }
+        }
+      }
+    },
     "ended_at": {
       "type": "string",
       "description": "When the session last stopped. Gone again after a resume."
