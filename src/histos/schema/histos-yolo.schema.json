@@ -264,8 +264,7 @@
               "action": { "enum": ["add", "link", "unlink", "retire"] },
               "card": { "type": "string" },
               "reason": { "type": "string", "minLength": 1 },
-              "depends_on": { "type": "array", "items": { "type": "string" } },
-              "setbacks": { "type": "integer", "minimum": 1, "description": "How many rejected or failed attempts a retired card had." }
+              "depends_on": { "type": "array", "items": { "type": "string" } }
             }
           }
         }

@@ -6,7 +6,7 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
-- **`yolo start --allow-replan [N]`** (`replan.py`): in a session without `--run`, the orchestrator may add cards, change dependencies and retire cards with `histos yolo replan`, up to N times (20) and always with a reason. Without the flag nothing changes. It can't touch a card under way, proposed or approved, retire one set aside for you or in `human_only`, or take a card out from behind a `human_only` one you haven't approved. Retired cards go to `retired.canvas`, and `yolo status` and the closing notification show every change.
+- **`yolo start --allow-replan [N]`** (`replan.py`): in a session without `--run`, the orchestrator may add cards, change dependencies and retire cards with `histos yolo replan`, up to N times (20) and always with a reason. Without the flag nothing changes. It can't touch a card under way, proposed or approved, retire one set aside for you, in `human_only` or with a rejected or failed attempt, or take a card out from behind a `human_only` one you haven't approved. Retired cards go to `retired.canvas`, and `yolo status` and the closing notification show every change.
 
 ### Changed
 

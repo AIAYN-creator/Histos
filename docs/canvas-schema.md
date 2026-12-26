@@ -354,7 +354,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `yolo_resumed` | `yolo resume` (human) | `session` |
 | `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `dirty_tree`: the repository has changes Histos didn't make, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
 | `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, `context_too_big`, or the builder's) |
-| `yolo_replanned` | `yolo replan` | `by`, `action` (`add`, `link`, `unlink`, `retire`), `reason`, `depends_on` if any, and `setbacks` on a retired card that had them: how many of its attempts were rejected or failed. `add` and the dependency changes also record their usual event |
+| `yolo_replanned` | `yolo replan` | `by`, `action` (`add`, `link`, `unlink`, `retire`), `reason`, and `depends_on` if any. `add` and the dependency changes also record their usual event |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |

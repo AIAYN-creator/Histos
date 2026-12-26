@@ -158,6 +158,26 @@ def test_work_under_way_isnt_touched(session, monkeypatch):
     assert replan(monkeypatch, session, "dec-c", "--retire") == 1  # set aside for the human
 
 
+def test_a_rejected_card_cant_be_swapped_for_a_softer_copy(session, monkeypatch, tmp_path, capsys):
+    draft = tmp_path / "draft.md"
+    draft.write_text("# C\n\nA proposal with enough words to pass the evals of this vault.\n", encoding="utf-8")
+    run(monkeypatch, session, "assign", "dec-c", "--worker", "b1")
+    assert run(monkeypatch, session, "propose", "dec-c", "--file", str(draft)) == 0
+    assert run(monkeypatch, session, "yolo", "review", "dec-c", "--reviewer", "r1", "--reject", "--feedback", "no") == 0
+    run(monkeypatch, session, "unassign", "dec-c")
+    assert board(session)[0]["dec-c"] == canvas.BACKLOG
+    capsys.readouterr()
+    assert replan(monkeypatch, session, "dec-c", "--retire") == 1
+    assert "1 rejected or failed attempt(s)" in capsys.readouterr().err
+    assert "dec-c" in board(session)[0] and made(session) == []
+
+
+@pytest.mark.parametrize("event", ["rejected", "proposal_refused", "output_rejected"])
+def test_every_kind_of_failed_attempt_counts(session, monkeypatch, event):
+    monkeypatch.setattr(events, "read", lambda *a, **k: [{"event": event, "card": "dec-c", "ts": "2099-01-01T00:00:00Z"}])
+    assert replan(monkeypatch, session, "dec-c", "--retire") == 1
+
+
 def test_the_limit(session, monkeypatch, capsys):
     for n in range(5):
         assert new(monkeypatch, session, f"dec-{n}") == 0
@@ -178,15 +198,11 @@ def test_one_change_at_a_time(session, monkeypatch):
 
 def test_the_human_sees_every_change(session, monkeypatch, capsys):
     monkeypatch.chdir(session)
-    with_setback = {"v": 1, "ts": "2099-01-01T00:00:00.000Z", "event": "rejected", "card": "dec-c", "actor": "agent",
-                    "worker": "b1", "data": {"rejected_by": "agent:r1"}}
-    with open(events.log_path(session), "a", encoding="utf-8") as f:
-        f.write(json.dumps(with_setback) + "\n")
     assert replan(monkeypatch, session, "dec-c", "--retire") == 0
     capsys.readouterr()
     run(monkeypatch, session, "yolo", "status")
     out = capsys.readouterr().out
-    assert "board changes: 1 of 5" in out and "after 1 rejected or failed attempts" in out and "the pilot says so" in out
+    assert "board changes: 1 of 5" in out and "the pilot says so" in out
     sent = []
     monkeypatch.setattr(notify, "notify", lambda title, message, **kw: sent.append(message))
     run(monkeypatch, session, "yolo", "stop", "--finish")

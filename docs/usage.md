@@ -373,7 +373,7 @@ A proposal that got no valid review in three tries (the reviewer's run failed, o
 
 ### Letting the plan change on the way
 
-In research, a result can make a card pointless or ask for new ones. `histos yolo start --allow-replan` (without `--run`) lets the orchestrator do it without waiting for you: `histos yolo replan` adds a card, changes its dependencies or retires it, 20 times per session at most (`--allow-replan 40` for more), always with a reason. Only Backlog and Blocked cards can change; retired ones move to `retired.canvas`, and their `.md` stays in `content/`.
+In research, a result can make a card pointless or ask for new ones. `histos yolo start --allow-replan` (without `--run`) lets the orchestrator do it without waiting for you: `histos yolo replan` adds a card, changes its dependencies or retires it, 20 times per session at most (`--allow-replan 40` for more), always with a reason. Only Backlog and Blocked cards can change, and one with a rejected or failed attempt can't be retired: that's yours to decide. Retired ones move to `retired.canvas`, and their `.md` stays in `content/`.
 
 When the session stops, the notification says how many changes there were and `histos yolo status` lists them with their reasons. What you don't want decided without you, list it in `human_only`: such a card can't be retired, and nothing that waits for it can be taken out from behind it. Changes to `PROJECT.md` still wait for you.
 
