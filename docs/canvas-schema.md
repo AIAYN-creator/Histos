@@ -171,7 +171,7 @@ sync:                        # optional: keep the vault in its own git repositor
 
 **`private`** (optional, v4.0.2): card id patterns (`*`, `?`, `[...]`) for cards an agent shouldn't read, such as the criteria its work will be judged by. `histos status` and `histos context` (the subagent brief included, and as a dependency of another card) show only their id and state, and `histos yolo` never hands them out. You still see them in full in Obsidian, the desktop app and `histos diff`. It keeps the text out of an agent's context; it doesn't lock the files, which an agent could still open. If the setting itself can't be read, every card is treated as private until you fix it.
 
-**`oracle`** (optional, v4.1): what a `yolo start --run` session checks by itself on the cards that change code (`cod-`, `pru-`, `rel-`). Nothing outside such a session uses it, and the session keeps the settings it started with.
+**`oracle`** (optional, v4.0.3, experimental): what a `yolo start --run` session checks by itself on the cards that change code (`cod-`, `pru-`, `rel-`). Nothing outside such a session uses it, and the session keeps the settings it started with.
 
 - **`command`:** an argument list, never a shell line. Normally your tests. A card is only proposed if it ends with code 0; if not, the attempt is spent and the next one gets its last 40 lines. It has to pass before the session starts, too, and leave no files that git doesn't ignore.
 - **`timeout_sec`:** 900 by default. Past it, the command is killed along with its children.
@@ -179,7 +179,7 @@ sync:                        # optional: keep the vault in its own git repositor
 
 **The command runs code that a model has just written, as your own user.** Histos hides from it the variables that look like secrets (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`), and isolates nothing. That code could also make the tests pass without testing anything: what stops it is the reviewer and your pull request. Leave the tests out of `writable`.
 
-**`sync`** (optional, v4.1): with `git: true`, a `yolo start --run` session commits the vault after each step that changes something, with the step and the card in the message, and pushes it to `origin`.
+**`sync`** (optional, v4.0.3, experimental): with `git: true`, a `yolo start --run` session commits the vault after each step that changes something, with the step and the card in the message, and pushes it to `origin`.
 
 - The vault has to be the root of its own repository, on `main`; otherwise yolo doesn't start.
 - It uploads the boards, `content/`, the proposals and approved versions, the evals, the guides, the config and `.histos/`, and nothing else in the folder. What only means something on that machine stays out through `.gitignore`: `yolo start` shows the lines it needs and adds them when you confirm.
@@ -387,14 +387,14 @@ Read-only commands (`status` when nothing changed, `context`, `diff`, `validate`
 ```
 
 - **`name`:** matches an entry of the vault's `executors.allowed`. Two keys are needed: this file says *how*, and the vault says *whether*. A worker the vault doesn't allow never runs there.
-- **`type`:** `cli-headless`, or `openai-http` (v4.1) for a model served on this machine; see below.
-- **`card_types`** (optional, v4.1): the card prefixes the worker builds and reviews, like `["cod", "doc"]`. Without it, a `cli-headless` worker takes any card and an `openai-http` one only `cod-`. A card no worker takes is set aside with `no_worker`.
+- **`type`:** `cli-headless`, or `openai-http` (v4.0.3, experimental) for a model served on this machine; see below.
+- **`card_types`** (optional, v4.0.3): the card prefixes the worker builds and reviews, like `["cod", "doc"]`. Without it, a `cli-headless` worker takes any card and an `openai-http` one only `cod-`. A card no worker takes is set aside with `no_worker`.
 - **`command`:** an argument list, never a shell line. A `cli-headless` worker gets the card's context through stdin, never in its arguments, with `HISTOS_YOLO=1` in its environment. Past `timeout_sec`, it is killed along with its children. On Windows, when the executable is a `.cmd` or `.bat` shim (what npm installs), arguments carrying `cmd` metacharacters (`& | < > ^ % "`) are refused.
 - **`models`:** the `approved_model`s the worker serves. They are compared through `model_aliases`, so "Claude Opus 5.5" matches "Opus 5.5".
 - **`{model}` in `command`, with `model_ids`** (optional, v4.0.3): Histos replaces it with the id of the model it wants, so a worker with several models is told which one to use: `"command": ["claude", "-p", "--model", "{model}"]` and `"model_ids": {"Opus 5.5": "claude-opus-5-5", "Sonnet 5.5": "claude-sonnet-5-5"}`. Every entry of `models` needs its id. Without `{model}`, Histos runs the command as it is and `models` is only your word for it; `doctor` points out a worker that declares several.
 - **`max_concurrency`, `timeout_sec`, `host`:** the yolo queue groups by `host`.
 - **`token_source`:** how the token budget measures the worker. Either `{"kind": "claude-code"}`, `{"kind": "generic-jsonl", "paths": [...]}` or `{"kind": "unmetered", "reason": "..."}`. Use `unmetered` only for open models on your own hardware, which spend no quota: that worker's work doesn't count against the budget and shows as unmeasured. A worker with no way to be measured can't run.
-- **`openai-http`** (v4.1): a model behind an OpenAI-style server such as llama-server, with no tools: it answers in text. It has a `url` instead of a `command`, and takes one request at a time:
+- **`openai-http`** (v4.0.3, experimental): a model behind an OpenAI-style server such as llama-server, with no tools: it answers in text. It has a `url` instead of a `command`, and takes one request at a time:
 
   ```json
   {"name": "local", "type": "openai-http", "url": "http://127.0.0.1:8080", "models": ["Qwen Coder 7B"],

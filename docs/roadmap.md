@@ -6,6 +6,8 @@ What's coming, what shipped, and the ideas and questions behind it. Every releas
 
 ### v4.1: a home server works the queue
 
+The code shipped in v4.0.3 as experimental: it has automated tests, but it hasn't run yet against a real llama-server, nor between two machines over ssh. v4.1 is that trial, what it asks for, and the guide.
+
 An old desktop with no GPU, on 24/7, running an open model with llama.cpp: tokens without a quota, at the speed of a CPU. The design, settled in `dec-remote-host`: **move the orchestrator, not the work.** Histos runs `yolo start --run` on the server; the laptop is where the human plans, reviews and merges, and it can be closed or asleep the whole night.
 
 - **One writer of the vault: the server.** Histos commits and pushes the vault after every step, so git is its history, backup and transport, never a database with two writers (`events.jsonl` stays conflict-free). The human and their agent write through `ssh <server> histos ...`; starting yolo still needs `ssh -t` and the vault's name typed in, so no agent can do it. On the laptop the vault is a read-only mirror — [Syncthing](https://syncthing.net/) (send-only on the server, receive-only on the laptop) to watch the canvas move live in Obsidian, git for the history — and a `.histos/remote.json` marker makes every Histos command there refuse to write and point to `ssh`.
