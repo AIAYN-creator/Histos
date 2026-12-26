@@ -7,8 +7,9 @@ deleted: a retired card moves to retired.canvas and its .md stays in content/. E
 recorded, and `yolo status` and the closing notification show them.
 
 What it can't do, so that replanning is never a way round a check that didn't pass: touch a card
-that is under way, proposed or approved; retire one that is set aside for the human or that
-matches `human_only`; or take a card out from behind a `human_only` card the human hasn't
+that is under way, proposed or approved; retire one that is set aside for the human, that matches
+`human_only` or that has a rejected or failed attempt (a copy of it would start counting from
+zero); or take a card out from behind a `human_only` card the human hasn't
 approved. Everything here assumes the caller holds the vault lock.
 """
 from __future__ import annotations
@@ -45,8 +46,7 @@ def describe(change: dict) -> str:
             LINK: f"{change['card']} now depends on {cards}",
             UNLINK: f"{change['card']} no longer depends on {cards}",
             RETIRE: f"retired {change['card']}"}[change["action"]]
-    spent = change.get("setbacks")
-    return what + (f" [after {spent} rejected or failed attempts]" if spent else "") + f": {change['reason']}"
+    return f"{what}: {change['reason']}"
 
 
 def _check_allowed(state: dict, identity: str, reason: str) -> None:
@@ -177,6 +177,10 @@ def retire(vault_root: Path, state: dict, card_id: str, identity: str, reason: s
         raise HistosError(f"'{card_id}' is one of the cards only the human decides on")
     if card_id in yolo.parked_ids(state):
         raise HistosError(f"'{card_id}' is set aside for the human")
+    spent = _setbacks(vault_root, card_id)
+    if spent:
+        raise HistosError(f"'{card_id}' has {spent} rejected or failed attempt(s): only the human retires it. Go on with "
+                          "it, or let its builder set it aside with 'histos yolo park'")
     waiting = sorted(archive._open_dependents(vault_root, data).get(card_id) or ())
     if waiting:
         raise HistosError(f"{', '.join(waiting)} still depend(s) on '{card_id}': retire or relink them first")
@@ -193,4 +197,4 @@ def retire(vault_root: Path, state: dict, card_id: str, identity: str, reason: s
         meta["status_note"] = f"yolo: retired by {identity} -- {reason}"
         frontmatter.write(md_path, meta, body)
     canvas.save(vault_root, data)
-    return _record(state, RETIRE, card_id, identity, reason, setbacks=_setbacks(vault_root, card_id))
+    return _record(state, RETIRE, card_id, identity, reason)
