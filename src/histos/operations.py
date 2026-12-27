@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Optional
 
-from . import __version__, canvas, config, estimates, events, frontmatter, history, mirror, pauses, tokens, undo, validation, yolo
+from . import __version__, branches, canvas, config, estimates, events, frontmatter, history, mirror, pauses, tokens, undo, validation, yolo
 from .fsutil import copy_file_atomic, write_text_atomic
 from .lock import locked
 
@@ -24,11 +24,16 @@ STATE_NAMES = {
     canvas.APPROVED: "Approved",
     canvas.DEPENDENCY_CHANGE_REQUEST: "Dependency change request",
     canvas.BACKLOG: "Backlog",
+    canvas.FROZEN: "Frozen",
+    canvas.DISCARDED: "Discarded",
+    canvas.BRANCH_NOT_TAKEN: "Branch not taken",
+    canvas.EXPLORED: "Explored",
 }
 
 _STATUS_ORDER = [
     canvas.BACKLOG, canvas.BLOCKED, canvas.IN_PROGRESS,
-    canvas.PENDING_REVIEW, canvas.DEPENDENCY_CHANGE_REQUEST, canvas.APPROVED,
+    canvas.PENDING_REVIEW, canvas.DEPENDENCY_CHANGE_REQUEST, canvas.FROZEN, canvas.EXPLORED, canvas.APPROVED,
+    canvas.BRANCH_NOT_TAKEN, canvas.DISCARDED,
 ]
 
 PROPOSALS_DIR = "proposals"
@@ -172,18 +177,16 @@ DONE_WHEN_KEY = "done_when"
 
 
 def create_card(vault_root: Path, data: dict, card_id: str, title: str, *, description: Optional[str] = None,
-                depends_on: tuple[str, ...] | list[str] = (), done_when: Optional[str] = None) -> dict:
+                depends_on: tuple[str, ...] | list[str] = (), done_when: Optional[str] = None,
+                label: Optional[str] = None, labels: Optional[dict[str, str]] = None) -> dict:
     """Adds one card to `data` and writes its content/<id>.md -- without saving the canvas, so a
-    caller can create several and save once. The caller checks the id and that the
+    caller can create several and save once. `label` goes on every one of its arrows,
+    or `labels` says it for each dependency. The caller checks the id and that the
     dependencies exist; a cycle raises HistosError before any file is written."""
-    by_id = {c["id"]: c for c in canvas.cards(data)}
-    all_approved = all(by_id[dep]["color"] == canvas.APPROVED for dep in depends_on)
-    initial_color = canvas.BACKLOG if (not depends_on or all_approved) else canvas.BLOCKED
-
     width, height = canvas.estimate_card_size(description)
-    node = canvas.add_card_node(data, card_id, initial_color, width=width, height=height)
+    node = canvas.add_card_node(data, card_id, canvas.BACKLOG, width=width, height=height)
     for dep in depends_on:
-        canvas.add_edge(data, dep, card_id)
+        canvas.add_edge(data, dep, card_id, (labels or {}).get(dep, label))
 
     cycle = canvas.detect_cycle(data)
     if cycle:
@@ -202,6 +205,7 @@ def create_card(vault_root: Path, data: dict, card_id: str, title: str, *, descr
     meta[frontmatter.CONTENT_HASH_KEY] = frontmatter.body_hash(body)
     frontmatter.write(md_path, meta, body)
 
+    branches.recompute(vault_root, data)
     canvas.place_new_card(data, node)
     events.emit("card_created", card=card_id, title=title, depends_on=list(depends_on))
     return node
@@ -226,7 +230,7 @@ def remove_dependencies(vault_root: Path, data: dict, card_id: str, removed: lis
         else:
             meta.pop(IMPLIED_DEPENDENCIES_KEY, None)
         frontmatter.write(md_path, meta, body)
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
     events.emit("dependency_removed", card=card_id, depends_on=list(removed))
 
@@ -246,6 +250,8 @@ class CardSummary:
     eval_results: Optional[dict] = None
     content_tampered: bool = False
     token_usage: Optional[tokens.CardTokenUsage] = None
+    outcome: Optional[str] = None  # what a measurement, or a card with branches, answered
+    decides_branch: bool = False   # closing it takes an outcome
     approved_by: Optional[str] = None  # an approved card's: "human" or "agent:<reviewer>"
 
 
@@ -321,7 +327,7 @@ def estimate_open_cards(vault_root: Path, data: dict, rows: list[estimates.Row],
     result = []
     human = None  # worked out for the first card of the human's, if there is one
     for card in canvas.cards(data):
-        if card["color"] == canvas.APPROVED:
+        if card["color"] in canvas.CLOSED:
             continue
         md_path = canvas.card_file_path(vault_root, card)
         meta, body = frontmatter.read(md_path) if md_path.exists() else ({}, "")
@@ -469,14 +475,14 @@ def _stored_estimates(vault_root: Path, data: dict) -> dict[str, estimates.CardE
     for card in canvas.cards(data):
         md_path = canvas.card_file_path(vault_root, card)
         stored = frontmatter.read(md_path)[0].get("estimate") if md_path.exists() else None
-        if card["color"] != canvas.APPROVED and isinstance(stored, dict):
+        if card["color"] not in canvas.CLOSED and isinstance(stored, dict):
             found[card["id"]] = estimates.CardEstimate(half(stored.get("agent_hours")), half(stored.get("review_hours")))
     return found
 
 
 def _status(vault_root: Path, *, copy: bool) -> StatusResult:
     data = _load_valid(vault_root)
-    if canvas.recompute_blocked(data) and not copy:
+    if branches.recompute(vault_root, data) and not copy:
         canvas.save(vault_root, data)
     with history.snapshot():  # the estimates and the critical path read the same history: once
         open_estimates = _stored_estimates(vault_root, data) if copy else refresh_estimates(vault_root, data)
@@ -511,6 +517,8 @@ def _status(vault_root: Path, *, copy: bool) -> StatusResult:
                     estimate=open_estimates.get(card["id"]),
                     eval_results=eval_results, content_tampered=tampered,
                     token_usage=token_summary.cards.get(card["id"]) if token_summary is not None else None,
+                    outcome=meta.get(branches.OUTCOME_KEY) if meta.get(branches.OUTCOME_KEY) in canvas.OUTCOMES else None,
+                    decides_branch=branches.decides_a_branch(data, card["id"]),
                     approved_by=approved_by_of(meta) if color == canvas.APPROVED else None,
                 ))
             groups.append(StatusGroup(color=color, label=STATE_NAMES[color], cards=summaries))
@@ -567,6 +575,7 @@ def _actual_hours(vault_root: Path, card_id: str) -> Optional[float]:
 @dataclass
 class ApproveResult:
     card_id: str
+    explored: bool = False  # Explored, not Approved
 
 
 def approved_by_of(meta: dict) -> str:
@@ -600,12 +609,17 @@ def record_proposer(vault_root: Path, card: dict) -> None:
 
 
 @locked("approve")
-def approve(vault_root: Path, card_id: str) -> ApproveResult:
-    return _approve_core(vault_root, card_id, APPROVED_BY_HUMAN)
+def approve(vault_root: Path, card_id: str, outcome: Optional[str] = None) -> ApproveResult:
+    return _approve_core(vault_root, card_id, APPROVED_BY_HUMAN, outcome)
 
 
-def _approve_core(vault_root: Path, card_id: str, approved_by: str, **reviewer) -> ApproveResult:
-    """approve's work, inside a lock its caller holds: the human's approve, or yolo_review."""
+def _was_added_by_yolo(vault_root: Path, card_id: str) -> bool:
+    return any(e.get("event") == "yolo_replanned" and e.get("card") == card_id for e in events.read(vault_root))
+
+
+def _approve_core(vault_root: Path, card_id: str, approved_by: str, outcome: Optional[str] = None, **reviewer) -> ApproveResult:
+    """approve's work, inside a lock its caller holds: the human's approve, or yolo_review. A card
+    that some branch hangs from needs its outcome; one that was only exploring ends up Explored."""
     data = _load_valid(vault_root)
     card = canvas.find_card(data, card_id)
     if card is None:
@@ -618,6 +632,12 @@ def _approve_core(vault_root: Path, card_id: str, approved_by: str, **reviewer) 
     proposal_path = _proposal_path(vault_root, card_id)
     if not proposal_path.exists():
         raise canvas.HistosError(f"can't find the proposal file for '{card_id}'")
+    if outcome is not None and outcome not in canvas.OUTCOMES:
+        raise canvas.HistosError(f"the outcome is one of {', '.join(canvas.OUTCOMES)}")
+    if outcome is None and branches.decides_a_branch(data, card_id):
+        opens = "; ".join(f"{o} opens {', '.join(ids)}" for o, ids in branches.branches_of(data, card_id).items() if ids)
+        raise canvas.HistosError(f"the plan branches at '{card_id}' ({opens}): say what came out, --outcome "
+                                 + "|".join(canvas.OUTCOMES))
 
     md_path = canvas.card_file_path(vault_root, card)
     if md_path.exists():
@@ -627,6 +647,9 @@ def _approve_core(vault_root: Path, card_id: str, approved_by: str, **reviewer) 
     body = proposal_path.read_text(encoding="utf-8")
     meta[frontmatter.CONTENT_HASH_KEY] = frontmatter.body_hash(body)
     meta[APPROVED_BY_KEY] = approved_by
+    if outcome:
+        meta[branches.OUTCOME_KEY] = outcome
+    exploring = bool(meta.get("exploratory")) or _was_added_by_yolo(vault_root, card_id)
     frontmatter.clear_parked_note(meta)
     actual = _actual_hours(vault_root, card_id)
     if actual is not None:
@@ -637,11 +660,12 @@ def _approve_core(vault_root: Path, card_id: str, approved_by: str, **reviewer) 
     approved_path.parent.mkdir(parents=True, exist_ok=True)
     proposal_path.replace(approved_path)
 
-    card["color"] = canvas.APPROVED
-    canvas.recompute_blocked(data)
+    card["color"] = canvas.EXPLORED if exploring else canvas.APPROVED
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
-    events.emit("approved", card=card_id, approved_by=approved_by, **reviewer, **events.size_of(body))
-    return ApproveResult(card_id=card_id)
+    said = {**({"outcome": outcome} if outcome else {}), **({"explored": True} if exploring else {})}
+    events.emit("approved", card=card_id, approved_by=approved_by, **said, **reviewer, **events.size_of(body))
+    return ApproveResult(card_id=card_id, explored=exploring)
 
 
 @locked("accept-edit")
@@ -784,7 +808,7 @@ def _reject_core(vault_root: Path, card_id: str, feedback: Optional[str], reject
             meta.pop(YOLO_ROLE_KEY, None)
             frontmatter.write(md_path, meta, body)
 
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
     return RejectResult(card_id=card_id)
 
@@ -846,8 +870,10 @@ def yolo_review(vault_root: Path, card_id: str, reviewer_id: str, decision: str,
     if card is None:
         raise canvas.HistosError(f"card '{card_id}' doesn't exist")
     from . import human_only
-    if human_only.matches(card_id, human_only.patterns(vault_root, session.state)):
-        raise canvas.HistosError(f"'{card_id}' is human_only: no agent approves or rejects it -- it waits for the human")
+    if human_only.decides(data, card_id, human_only.patterns(vault_root, session.state)):
+        why = "is human_only" if human_only.matches(card_id, human_only.patterns(vault_root, session.state)) \
+            else "decides a branch of the plan"
+        raise canvas.HistosError(f"'{card_id}' {why}: no agent approves or rejects it -- it waits for the human")
     if card["color"] != canvas.PENDING_REVIEW:
         raise canvas.HistosError(
             f"'{card_id}' doesn't have a pending proposal (current state: {STATE_NAMES[card['color']]})"

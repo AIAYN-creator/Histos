@@ -77,11 +77,15 @@ Each card's color is its status — the same colors and meaning whether you're l
 | Color | Status |
 |---|---|
 | purple | Backlog — ready to start |
-| orange | In progress |
+| blue | In progress |
 | red | Blocked (recalculates itself, don't touch it by hand) |
 | yellow | Proposal pending review — **your turn to review** |
 | cyan | Dependency change request — reserved: no command sets it yet |
 | green | Approved |
+| ice blue | Frozen — set aside for you, with the reason in its `status_note` |
+| gray | Discarded — a hypothesis you declared dead |
+| off-white | Branch not taken — the plan went the other way (recalculates itself) |
+| pink | Explored — done, but it proves nothing until you promote it |
 
 When you see a yellow card, it's your turn. When the agent needs a new dependency between cards, it doesn't color anything: it asks you in the conversation, and only adds it once you say yes.
 
@@ -105,7 +109,7 @@ Waiting for your model approval: method (fast, proposed Sonnet 5.5)
 2. **It classifies each one** (`histos classify`): a tier — `fast`, `exec` or `reasoning` — with the reason, from the card's description, dependencies and sources.
 3. **It proposes a model with that reason**, e.g. *"I'll do cap3 with Sonnet 5.5 (tier exec: it has code blocks)"*. You say yes, or pick another; it records your answer.
 4. **It does the card itself or hands it to a subagent** (see [Subagents](#subagents)).
-5. **It proposes the result** (`histos propose`). The evals run first: if the draft fails one — a leftover `TODO`, too short — the card stays orange and the agent fixes it and tries again, three times at most. Only a draft that passes turns the card **yellow**. **It hasn't touched the real `.md` yet.**
+5. **It proposes the result** (`histos propose`). The evals run first: if the draft fails one — a leftover `TODO`, too short — the card stays blue and the agent fixes it and tries again, three times at most. Only a draft that passes turns the card **yellow**. **It hasn't touched the real `.md` yet.**
 6. **You review it** — `histos diff <id>` shows which evals it passed and in which attempt, then the text diff; or open `proposals/<id>.md` in Obsidian like any other note (you can even tweak it before approving). In the desktop app, click the card for a plain before/after comparison.
 7. **You decide.** `histos approve <id>` (or **Approve**) writes the real `.md` and archives the approved draft in `approved/<id>.md`. `histos reject <id> --feedback "what it's missing"` (or **Reject**) discards it, and the agent gets your feedback the next time it runs `histos context` on that card.
 
@@ -189,7 +193,7 @@ Evals are a filter that runs before a draft reaches you — they catch obvious j
 
 `evals/examples.yaml` has two more, switched off because they depend on the project: a word minimum and required headings. Uncomment and adjust them when you want them; `only: ["cap*"]` / `except: ["cod-*"]` aim an eval at some cards only. The format and every check: [canvas-schema.md](canvas-schema.md#evals).
 
-When a card has failed its evals three times in a row, the agent stops trying and leaves it orange, with the reasons in its frontmatter (`eval_results`). Look at them: either the draft needs your input, or an eval is too strict. `histos retry <id>` gives it three more attempts.
+When a card has failed its evals three times in a row, the agent stops trying and leaves it blue, with the reasons in its frontmatter (`eval_results`). Look at them: either the draft needs your input, or an eval is too strict. `histos retry <id>` gives it three more attempts.
 
 The agent can't edit `evals/` or `histos.config.yaml` — it would be grading its own homework.
 
@@ -199,7 +203,7 @@ A **subagent** is a second agent session the main one (the "parent") starts for 
 
 The agent uses one when a card is self-contained (nothing to ask you while it's worked), has no open decision, and is worth it (large, or able to run while the parent does another card) — at most two at a time, each on its own card. Decision cards stay with the parent, worked with you. In `status`, `[parent]` or `[sub-cap3]` after a card says who has it.
 
-If a subagent dies halfway, its card stays orange under its name; `histos assign <id> --worker parent --takeover` hands it back — the agent only does that when you tell it to.
+If a subagent dies halfway, its card stays blue under its name; `histos assign <id> --worker parent --takeover` hands it back — the agent only does that when you tell it to.
 
 ## PROJECT.md and ARCHITECTURE.md
 
@@ -285,7 +289,7 @@ The agent can **never** write to `content/*.md` without going through `propose`/
 Before you leave, let it get the queue ready: classify the cards, propose their models, and approve them all at once. `histos status` should show nothing under "Waiting for your model approval". While you're away it only works cards with an approved model. What you find when you get back:
 
 - yellow cards that passed the evals, waiting for you;
-- orange cards that used up their three attempts, with the reasons in `eval_results`;
+- blue cards that used up their three attempts, with the reasons in `eval_results`;
 - untouched cards that had no approved model;
 
 — never content written without your permission, never a model you didn't approve. Several agents (a parent and its subagents) can work at once: every command that changes the vault holds a lock, so nobody overwrites anybody.
@@ -371,11 +375,39 @@ A card yolo couldn't finish — three spent attempts, three rejections, or a cha
 
 A proposal that got no valid review in three tries (the reviewer's run failed, or its answer had no readable verdict) stays in **Proposal pending review** for you to review yourself; its work is on its card branch, which yolo didn't merge. Why an output was refused: `.histos/yolo/rejected/`.
 
-### Letting the plan change on the way
+### Yolo for research
 
-In research, a result can make a card pointless or ask for new ones. `histos yolo start --allow-replan` (without `--run`) lets the orchestrator do it without waiting for you: `histos yolo replan` adds a card, changes its dependencies or retires it, 20 times per session at most (`--allow-replan 40` for more), always with a reason. Only Backlog and Blocked cards can change; retired ones move to `retired.canvas`, and their `.md` stays in `content/`.
+Repeating until the tests pass is good engineering. Repeating until a result looks right is cheating, and an agent does it without meaning to: it changes a threshold, drops a point, calls the bad result a bug. So yolo treats three kinds of card differently.
 
-When the session stops, the notification says how many changes there were and `histos yolo status` lists them with their reasons. What you don't want decided without you, list it in `human_only`: such a card can't be retired, and nothing that waits for it can be taken out from behind it. Changes to `PROJECT.md` still wait for you.
+| | Who | How many times | What it leaves |
+|---|---|---|---|
+| **Build** | agents | until the checks pass | code: also the *instrument*, the program that answers a question |
+| **Measure** | Histos, no agent | once | `yes`, `no` or `inconclusive`: all three close the card |
+| **Explore** | agents | as many as they like | clues: nothing rests on them until you promote them |
+
+**Before the night**, with your agent:
+
+1. Cut the experiment in cards: one that builds the instrument (`cod-gap`), one that measures (`med-gap`), and what follows each answer. Draw plan B from the start: `if: {med-gap: "no"}` in the plan, or `histos link cod-other --depends-on med-gap --if no`. Decide too what `inconclusive` opens.
+2. The agent proposes the measurement with `histos measure propose med-gap --file spec.yaml`: the command, cases whose answer is already known (at least one that must say yes and one that must say no) and the real case. The format: [canvas-schema.md](canvas-schema.md#measurements).
+3. You read it and freeze it: `histos measure approve med-gap`. It shows what each answer opens. Spend your time here: it's the only moment when nobody knows the result.
+4. Leave the verdict on the hypothesis as a card of its own that nothing depends on, and list it in `human_only`. It waits for you in the morning and holds nothing up.
+
+`yolo start` names the measurements you haven't approved: the session will stop there.
+
+**During the night**, agents build the instrument against the known cases. When it's committed, Histos runs the known cases again and the real one once, writes what came out in the card, and goes on by the branch it opens. The other branch turns off-white and doesn't hold up what comes after both. If the instrument fails a known case, or gives no answer, the card freezes and the rest of the plan goes on.
+
+**In the morning**, `histos yolo status` lists what each measurement answered. You sign the verdict, `histos discard` a hypothesis that is dead, or `histos reopen med-gap --reason "..."` to measure once more. Every measurement stays in the card, with its commit: a second one never hides the first.
+
+**What nobody foresaw.** `histos yolo start --allow-replan` (without `--run`) lets the orchestrator add cards that explore, 20 per session at most (`--allow-replan 40` for more), always with a reason. They end up pink, and the plan doesn't rest on them until you run `histos promote`. It can only add: never retire a card, loosen a dependency or get round a check. A line that makes no sense any more it can `freeze`, for you to decide.
+
+**An important result, twice.** Have two cards build the instrument from the same description without seeing each other's code, ideally on two models, and a measurement whose program compares them and prints `inconclusive` when they disagree.
+
+**What this doesn't solve:**
+
+- An agent can run the real case on its own while it builds. The instructions forbid it and the reviewer sees the code, but nothing stops it. What it can't do is choose which run counts.
+- A bad criterion stays bad once frozen, and known cases that are too easy let a bad instrument through. Pick some near the threshold.
+- An instrument can recognise the known cases instead of measuring them. Read its code before you trust a surprising result.
+- A question with no known cases can be explored, not measured.
 
 ### Cards only you approve
 

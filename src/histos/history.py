@@ -104,6 +104,7 @@ class _Card:
     implement_open: datetime | None = None  # an implementation under way (after approval)
     implement_s: float = 0.0
     by_human: bool = False              # assigned with --by human
+    measured: bool = False              # Histos measured it: nobody's work
     done: bool = False                  # closed with `done`
     human_hours: float | None = None
 
@@ -174,6 +175,8 @@ class _Replay:
                     c.agent_open = now
                 c.worker = e.get("worker")
                 c.by_human = data.get("by") == "human"
+            elif name == "measure_started":
+                c.measured = True
             elif name == "done":
                 c.done, c.human_hours = True, data.get("hours")
             elif name == "proposal_refused":
@@ -303,7 +306,7 @@ def _vault_history(vault_root: Path, home: Path | None, away: "_Away | None" = N
         away = _Away(_pause_spans(home, datetime.now(timezone.utc)))
     result = []
     for card_id, c in replay.cards.items():
-        if c.approved_at is None or c.incomplete or c.rounds == 0 or c.done:
+        if c.approved_at is None or c.incomplete or c.rounds == 0 or c.done or c.measured:
             continue
         kinds = c.worker_kinds - {""}
         result.append(Sample(

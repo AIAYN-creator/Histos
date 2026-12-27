@@ -55,13 +55,14 @@ def test_every_flag_named_exists(name):
 def test_the_human_only_commands_are_listed_in_rule_5():
     rule5 = next(line for line in DOCS["AGENTS.md"].splitlines() if line.startswith("5. "))
     for command in ("`approve`", "`done`", "`reject`", "`retry`", "`accept-edit`", "`guide approve`", "`guide reject`",
-                    "`plan approve`", "`plan reject`"):
+                    "`plan approve`", "`plan reject`", "`measure approve`", "`discard`", "`reopen`",
+                    "`promote`"):
         assert command in rule5
 
 
 # (revision, sha256 of the template without its stamp). When the text changes, raise the stamp in
 # AGENTS.md by one and update both here: that's what makes `doctor` ask vaults to copy it again.
-TEMPLATE = (3, "d87a7ab97313c98777866a0bed61d66aeb90fbfdf806ea94f265619d6bae39fd")
+TEMPLATE = (3, "b618578f1291b407271f48c8f9d17d5e9ce02bc0c244a8c007f838889101c7bc")
 
 
 def test_the_template_revision_goes_up_with_its_text():

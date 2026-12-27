@@ -64,7 +64,7 @@ def test_a_session_from_before_the_two_reasons_is_told_right():
     old = session(stop_reason="backlog_empty")
     del old["left"]
     assert "waits for you" in yolo_summary.reason_text(old)
-    assert "every card is approved" in yolo_summary.reason_text({**old, "parked": []})
+    assert "no card is left to work on" in yolo_summary.reason_text({**old, "parked": []})
 
 
 def test_without_any_session_it_says_so(initialized_vault, monkeypatch, capsys):

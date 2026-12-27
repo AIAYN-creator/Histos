@@ -128,9 +128,9 @@ class Api:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "data": dataclasses.asdict(result)}
 
-    def approve(self, vault_path: str, card_id: str) -> dict:
+    def approve(self, vault_path: str, card_id: str, outcome: Optional[str] = None) -> dict:
         try:
-            result = operations.approve(Path(vault_path), card_id)
+            result = operations.approve(Path(vault_path), card_id, outcome or None)
         except canvas.HistosError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "data": dataclasses.asdict(result)}
@@ -233,7 +233,7 @@ class Api:
             data = operations._load_valid(root)
             payload = {
                 "summary": plan.summary,
-                "cards": [dataclasses.asdict(c) for c in plan.cards],
+                "cards": [{**dataclasses.asdict(c), "depends_on": c.shown_dependencies()} for c in plan.cards],
                 "levels": plans.levels(plan, data),
                 "warnings": plans.warnings(plan, data),
                 "errors": plans.structural_errors(plan, data),

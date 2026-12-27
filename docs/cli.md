@@ -24,6 +24,8 @@ histos add-card cap2 --title "Cap 2" --depends-on cap1 --authorized
                                                         # graph is touched -- a flag the agent only sets after
                                                         # asking for permission in the conversation
 histos link cap1 --depends-on cap0 --authorized         # adds a dependency to an ALREADY existing card
+histos link cap2 --depends-on med1 --if no --authorized  # ...only if med1 answers no (yes|no|inconclusive, one or
+                                                        # more); 'add-card' takes --if too
 histos link cap1 --remove cap0 --authorized             # takes it away (not between two Approved cards)
 histos describe cap1 --text "..." [--sources f1 f2] [--done-when "..."]  # description, external sources and/or done_when (no permission needed; done_when not on Approved cards)
 histos describe cap1 --clear-note                      # removes the note yolo left when it set the card aside, never a rejection's feedback
@@ -51,16 +53,24 @@ histos yolo review cap1 --reviewer r1 --reject --feedback "..."
                                                         # card, without passing evals, with content/ changed by
                                                         # hand, or for a rejection without feedback
 histos yolo next --as b1                                # (v4.0, yolo without --run) the one next action for
-                                                        # you: build <card>, review <card>, wait or stop <reason>
+                                                        # you: build <card>, review <card>, measure <card>, wait
+                                                        # or stop <reason>
 histos yolo wait-start                                  # (yolo without --run) blocks until a session scheduled
                                                         # with --at starts; fails if it's cancelled
 histos yolo park cap1 --as b1 --reason "..."            # (builder) sets your card aside for the human, e.g. it
                                                         # needs PROJECT.md or a protected file
-histos yolo replan cap9 --as o1 --reason "..." --new --title "..." --done-when "..." [--depends-on ID...]
-histos yolo replan cap1 --as o1 --reason "..." --depends-on ID... | --remove ID... | --retire
+histos yolo replan cap9 --as o1 --reason "..." --title "..." --done-when "..." [--depends-on ID...]
                                                         # (orchestrator, only in a session started with
-                                                        # --allow-replan) changes the board without asking;
-                                                        # a retired card moves to retired.canvas
+                                                        # --allow-replan) adds a card that explores: it
+                                                        # proves nothing until the human promotes it
+histos freeze cap1 --reason "..." [--as o1]             # sets a line of the plan aside for the human; the rest
+                                                        # goes on (in a yolo session, only the orchestrator)
+histos measure propose med1 --file spec.yaml            # an experiment's command, known cases and real case
+histos measure show med1                                # it, and what each answer opens (read only)
+histos measure check med1 [--repo ../app]               # only the known cases, as often as needed: this is how
+                                                        # the instrument is built
+histos measure run med1 [--repo ../app]                 # Histos takes the approved measurement: the known cases
+                                                        # and, once, the real one
 histos yolo status                                      # the session: cards, budget, branch, what's running; once it's over, the last one's summary
 ```
 
@@ -71,6 +81,14 @@ histos init [--add-config]                              # new vault (canvas, con
                                                         # config, evals, agent instructions) -- or bring an
                                                         # existing one to v3
 histos approve cap1                                     # applies the proposal to the real .md -> Approved
+histos approve cap1 --outcome yes|no|inconclusive        # the same, where the plan branches: what came out
+histos measure approve med1                             # freezes a measurement; asks you to type the card's name,
+                                                        # like the three below
+histos discard hyp1 --reason "..."                      # a hypothesis or a line of the plan is dead: what needed
+                                                        # it isn't taken, and its 'if no' arrows open
+histos reopen cap1 --reason "..."                       # a frozen or discarded card goes on; or a measurement may
+                                                        # be taken once more
+histos promote cap9                                     # lets the plan rest on what a card explored
 histos done lab1 [--note "..."] [--hours 2.5]            # closes a task you did yourself (assigned with --by human):
                                                         # no document; asks you to type the card's name
 histos reject cap1 [--feedback "..."]                   # discards the proposal -> Backlog, feedback in status_note
@@ -101,8 +119,7 @@ histos yolo start --repo ../app --budget-tokens 2000000 --run [--model reasoning
                                                         # --until 07:00 hands out no new card after that time;
                                                         # --at 23:30 starts later: this terminal waits;
                                                         # --allow-replan [N] (without --run) lets the
-                                                        # orchestrator add, relink and retire cards, up to N
-                                                        # changes (20)
+                                                        # orchestrator add up to N cards that explore (20)
 histos yolo stop [--finish]                             # stops it, or cancels a scheduled start (no terminal
                                                         # needed); --finish closes it for good
 histos yolo resume [--budget-tokens N] [--reviewer-model M]

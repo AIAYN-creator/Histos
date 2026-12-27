@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import private, yolo
+from . import branches, private, yolo
 from .errors import HistosError
 
 KEY = "human_only"
@@ -27,6 +27,12 @@ def current(vault_root: Path) -> tuple[str, ...]:
     except HistosError:
         session = None
     return patterns(vault_root, session.state if session else None)
+
+
+def decides(data: dict, card_id: str, found: tuple[str, ...]) -> bool:
+    """Whether only the human closes this card: it matches the patterns, or a branch of the plan
+    hangs from what it answers. A measurement is never closed by a review, so it doesn't count."""
+    return matches(card_id, found) or branches.decides_a_branch(data, card_id)
 
 
 matches = private.matches

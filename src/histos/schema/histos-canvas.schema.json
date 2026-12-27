@@ -19,9 +19,9 @@
   },
   "$defs": {
     "statusColor": {
-      "description": "Histos status legend: 1=Blocked, 2=In progress, 3=Proposal pending review, 4=Approved, 5=Dependency change request, 6=Backlog.",
+      "description": "Histos status legend: 1=Blocked, #2F6FED=In progress, 3=Proposal pending review, 4=Approved, 5=Dependency change request, 6=Backlog, #A9D6F5=Frozen, #6E7681=Discarded, #EDE8DC=Branch not taken, #FF9ECF=Explored. 2 is In progress on boards from before 4.1, read as #2F6FED.",
       "type": "string",
-      "enum": ["1", "2", "3", "4", "5", "6"]
+      "enum": ["1", "2", "3", "4", "5", "6", "#2F6FED", "#A9D6F5", "#6E7681", "#EDE8DC", "#FF9ECF"]
     },
     "canvasColor": {
       "description": "Native JSON Canvas color (hex or preset 1-6), with no Histos meaning. Only used in group.color and edge.color.",
@@ -116,7 +116,10 @@
         "fromEnd": { "type": "string", "enum": ["none", "arrow"], "default": "none" },
         "toEnd": { "type": "string", "enum": ["none", "arrow"], "default": "arrow" },
         "color": { "$ref": "#/$defs/canvasColor" },
-        "label": { "type": "string" }
+        "label": {
+          "description": "`if yes`, `if no` or `if inconclusive` (or several, joined by ` or `): the arrow only opens with that result. `explore`: the card explores and proves nothing. Any other text is yours.",
+          "type": "string"
+        }
       }
     }
   }

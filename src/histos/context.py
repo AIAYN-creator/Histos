@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import canvas, frontmatter, guides, operations, private
+from . import canvas, frontmatter, guides, measure, operations, private
 
 # Proposals per cycle when evals keep failing -- so an unattended agent doesn't burn tokens forever.
 MAX_ATTEMPTS = 3
@@ -55,8 +55,9 @@ def render_card(vault_root: Path, card: dict, label: str, with_feedback: bool = 
     if with_feedback and meta.get("status_note"):
         label = "Note" if frontmatter.is_parked_note(meta) else "Feedback on a rejected proposal"
         parts.append(f"{label}: {meta['status_note']}")
-    if card["color"] == canvas.APPROVED and body.strip():
-        parts.append(f"Approved content:\n{body.strip()}")
+    if card["color"] in (canvas.APPROVED, canvas.EXPLORED) and body.strip():
+        what = "Approved content" if card["color"] == canvas.APPROVED else "What was explored (it proves nothing yet)"
+        parts.append(f"{what}:\n{body.strip()}")
     for src in meta.get("sources") or []:
         src_path = Path(src).expanduser()
         if not src_path.exists():
@@ -89,6 +90,9 @@ def dependencies(vault_root: Path, data: dict, card: dict) -> list[tuple[dict, s
 
 def card_sections(vault_root: Path, data: dict, card: dict) -> list[str]:
     sections = [render_card(vault_root, card, "Card", with_feedback=True)]
+    note = measure.instrument_note(vault_root, data, card["id"])
+    if note:
+        sections.append(note)
     for dep, label in dependencies(vault_root, data, card):
         sections.append(render_card(vault_root, dep, label))
     return sections

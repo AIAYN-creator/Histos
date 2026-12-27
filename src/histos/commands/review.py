@@ -198,11 +198,12 @@ def _stored_evals_summary(vault_root: Path, card_id: str) -> str | None:
 def cmd_approve(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     try:
-        result = operations.approve(vault_root, args.id)
+        result = operations.approve(vault_root, args.id, args.outcome)
     except canvas.HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(f"'{result.card_id}' -> Approved")
+    print(f"'{result.card_id}' -> " + (f"Explored: the plan rests on it only after histos promote {result.card_id}"
+                                       if result.explored else "Approved"))
     return 0
 
 
@@ -250,7 +251,7 @@ def cmd_yolo_review(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     if decision == operations.YOLO_APPROVE:
-        print(f"'{result.card_id}' -> Approved (approved_by: agent:{args.reviewer.strip()})")
+        print(f"'{result.card_id}' -> {'Explored' if result.explored else 'Approved'} (approved_by: agent:{args.reviewer.strip()})")
     else:
         print(f"'{result.card_id}' -> Backlog (rejected by agent:{args.reviewer.strip()}, feedback recorded)")
     return 0

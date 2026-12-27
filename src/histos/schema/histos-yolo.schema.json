@@ -248,7 +248,7 @@
     },
     "replan": {
       "type": "object",
-      "description": "Only if the human started the session with --allow-replan: how many times its orchestrator may change the board, and what it has changed.",
+      "description": "Only if the human started the session with --allow-replan: how many cards its orchestrator may add, and the ones it has added.",
       "required": ["max", "changes"],
       "additionalProperties": false,
       "properties": {
@@ -257,15 +257,13 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["at", "by", "action", "card", "reason"],
+            "required": ["at", "by", "card", "reason"],
             "properties": {
               "at": { "type": "string" },
               "by": { "$ref": "#/$defs/identity" },
-              "action": { "enum": ["add", "link", "unlink", "retire"] },
               "card": { "type": "string" },
               "reason": { "type": "string", "minLength": 1 },
-              "depends_on": { "type": "array", "items": { "type": "string" } },
-              "setbacks": { "type": "integer", "minimum": 1, "description": "How many rejected or failed attempts a retired card had." }
+              "depends_on": { "type": "array", "items": { "type": "string" } }
             }
           }
         }

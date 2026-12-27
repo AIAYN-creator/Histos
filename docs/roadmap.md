@@ -4,9 +4,9 @@ What's coming, what shipped, and the ideas and questions behind it. Every releas
 
 ## Next
 
-### v4.1: a home server works the queue
+### v4.2: a home server works the queue
 
-The code shipped in v4.0.3 as experimental: it has automated tests, but it hasn't run yet against a real llama-server, nor between two machines over ssh. v4.1 is that trial, what it asks for, and the guide.
+The code shipped in v4.0.3 as experimental: it has automated tests, but it hasn't run yet against a real llama-server, nor between two machines over ssh. v4.2 is that trial, what it asks for, and the guide.
 
 An old desktop with no GPU, on 24/7, running an open model with llama.cpp: tokens without a quota, at the speed of a CPU. The design, settled in `dec-remote-host`: **move the orchestrator, not the work.** Histos runs `yolo start --run` on the server; the laptop is where the human plans, reviews and merges, and it can be closed or asleep the whole night.
 
@@ -16,9 +16,9 @@ An old desktop with no GPU, on 24/7, running an open model with llama.cpp: token
 - **The oracle is a step of `yolo --run`** (`cod-oracle-eval`), after the evals: a command in `histos.config.yaml` (`oracle:` with `command`, `timeout_sec` and `writable`), so only the human defines it — never a request, never a card. It runs on the card's branch, outside the vault lock. `writable` lists what the model may change: a model that edits a test loses the attempt; a failure's last lines become the next attempt's feedback. The oracle is the one thing that runs model-written code, so the server guide runs it as an unprivileged user with no network (`systemd-run`), a server setting, not a Histos sandbox.
 - **Review:** the oracle first, a second local model of another family as reviewer, the human's `yolo` → `main` pull request last. What the server can't get through is parked for a frontier model on the laptop.
 - **GitHub locks `main`:** the server pushes with a deploy key, and a repository ruleset lets nobody but the human update `main`.
-- **A server guide** (`doc-v410`): building llama.cpp, systemd units, Tailscale, the deploy key, the ruleset, the oracle's user. Realistic numbers for 24 GB of DDR3 without AVX2: a 7B model at a few tokens per second, 5–8 minutes per attempt, small well-cut cards.
+- **A server guide** (`doc-v420`): building llama.cpp, systemd units, Tailscale, the deploy key, the ruleset, the oracle's user. Realistic numbers for 24 GB of DDR3 without AVX2: a 7B model at a few tokens per second, 5–8 minutes per attempt, small well-cut cards.
 
-### v4.2: end-of-session notifications
+### v4.3: end-of-session notifications
 
 For leaving the loop running overnight: if it stops at 1 a.m., hear about it then, not at breakfast. Planned, not built.
 
@@ -29,20 +29,20 @@ v4.0.2 already shows a desktop notification when a session stops, with why; what
 - **Settings in `~/.histos/notify.json`**, outside the vault and the repository like `workers.json`, so someone else's vault can't plant a webhook. The file already holds the desktop notifications' mute; it gains a `channels` list. Secrets (a Gmail app password, a Telegram bot token) are never stored in it: it names the environment variable that holds them.
 - **Channels, Python's standard library only:** [ntfy](https://ntfy.sh) for a phone push with no account (anyone who knows a public topic's name can read it, so use a long random topic or a self-hosted ntfy; `detail: "minimal"` sends only the reason and the counts); Gmail over SMTP for a longer, searchable summary; Telegram.
 - **Never breaks the session:** with no network, the notification fails quietly, `notify_failed` goes into `events.jsonl`, and neither the state nor git is touched. A 10-second timeout per channel.
-- **Readable in ten seconds from a phone:** the stop reason and branch; cards integrated, parked and pending; total time and tokens against the budget; and for the last failed card, its id, outcome, `detail` and the last 15 lines of its output. `events.jsonl` never stores a worker's output, on purpose; v4.0 already keeps the last refused output of each card in `.histos/yolo/rejected/`, and v4.2 would do the same for the last failed run.
+- **Readable in ten seconds from a phone:** the stop reason and branch; cards integrated, parked and pending; total time and tokens against the budget; and for the last failed card, its id, outcome, `detail` and the last 15 lines of its output. `events.jsonl` never stores a worker's output, on purpose; v4.0 already keeps the last refused output of each card in `.histos/yolo/rejected/`, and v4.3 would do the same for the last failed run.
 
-### v4.3: the model ladder
+### v4.4: the model ladder
 
 - **Escalation:** a 7B model, then a 14B one on what it couldn't do, then parked as `frontier` for the laptop — each rung with its own attempts.
 - **Batch review** when the human opens the laptop: the proposals and parked cards of the night, one sitting.
 - **The desktop app on a remote vault:** it shows the mirror today, but its approve and reject buttons write locally; they would go over `ssh` instead.
 - **Gemini as a worker** through Antigravity CLI (`agy`), whose print mode takes the prompt as an argument: a small wrapper sends it as `stream-json` on stdin and records its usage for `generic-jsonl`.
 
-### v4.4: long calculations as oracles
+### v4.5: long calculations
 
 For cards whose result is a computation, not code — quantum chemistry first (Gaussian), but nothing in Histos knows what Gaussian is.
 
-- **`calc-` cards:** the model writes the input from a template a `dec-` card fixed; a fast static check (a parser, RDKit) runs before any long job; **the calculation is the oracle**; a results parser turns its output into JSON; the proposal is that JSON plus the model's reading of it.
+- **On top of v4.1's measurements**, not a second mechanism: a long calculation is a measure card whose command takes hours. The model writes its input from a template a `dec-` card fixed; a fast static check (a parser, RDKit) runs before the long job; a parser turns the output into JSON; and what remains for the model is reading it.
 - **Exclusive workers:** a worker can declare `"exclusive": true`, and the host queue runs nothing else on that machine meanwhile, waiting for what's running to finish (stopping llama-server mid-answer would just lose the attempt). Oracles that take hours and survive a `resume`.
 - **Numbers with a source:** an eval that checks every figure in a proposal against the results JSON, with its unit. The model never writes a number; it copies one.
 - **Outside Histos, in a separate `histos-qc` repository:** the Gaussian wrapper (it stops and restarts llama-server through a polkit rule for that one unit, runs `g09` under `systemd-run`, keeps scratch in `tmpfs` only for small jobs and on the SSD with `MaxDisk` otherwise); input templates; a table of known errors fixed deterministically before any model is asked, with a retry cap and **separate rules for minima and transition states** (a minimum's fix applied to an oscillating TS slides it down to a reactant or product and still ends in `Normal termination`); and a [cclib](https://cclib.github.io/)-based parser that stores values already converted and rounded with their units (Hartree, kcal/mol, cm⁻¹; cclib's own energies are in eV) and checks the expected number of imaginary frequencies — 0 for a minimum, 1 for a TS, whose mode should also follow the reaction coordinate. Checkpoint and scratch files never go into git; logs go compressed or outside it, with their hash.
@@ -63,6 +63,20 @@ Ideas for later versions, none committed yet — roughly from most to least like
 - Still open from earlier versions: git as an optional history backend for the content, calendar/date-based scheduling, pulling external context automatically (e.g. Overleaf's `.tex` via its Git integration), `content/` subfolder conventions, and a translated desktop app.
 
 ## Shipped
+
+### v4.1.0 ([CHANGELOG](../CHANGELOG.md#410---2026-12-27))
+
+Yolo for research. Iterating until the tests are green is good engineering. Iterating until a result looks right is cheating, and an agent does it without meaning to. In research the plan is a hypothesis too: a night shouldn't be lost because a result changed it. v4.1 tells the two kinds of work apart.
+
+- **Build** is what yolo already does: a card is repeated until its checks pass. For an experiment, the thing to build is the *instrument*, a program that answers `yes`, `no` or `inconclusive`, and it's tested on cases whose answer is known.
+- **Measure** is done by Histos, never by an agent. The human approves beforehand the command, the known cases, the real case and what each answer opens. When its turn comes, Histos checks the known cases again and runs the real one once. A `no` closes the card as well as a `yes`. Measuring again needs the human, and no attempt is erased.
+- **Explore** is free and proves nothing. With `--allow-replan`, the orchestrator can add cards for what nobody foresaw. They end up pink, and nothing in the plan rests on them until the human promotes them. It can only add: never retire a card nor loosen a dependency.
+- **Arrows with a condition** (`if yes`, `if no`, `if inconclusive`) draw plan B on the board from the start. The branch not taken goes off-white and doesn't hold up what comes after both.
+- **Only the human declares a hypothesis dead** (`discard`). Agents may freeze a line and go on with the rest.
+
+Known limits: an agent can run the real case on its own while it builds, a bad criterion is still bad once frozen, and a question with no known cases can be explored but not measured.
+
+Left for later: building two independent instruments from the same specification and a third one when they disagree. Until then it's done by hand, with two build cards and a measurement that compares them.
 
 ### v4.0.0 ([CHANGELOG](../CHANGELOG.md#400---2026-12-09))
 
@@ -167,7 +181,7 @@ Model routing by tier, subagents with an isolated context, and deterministic eva
 
 - **How much signal the tier heuristics can get from one-line card descriptions.** The calibration shows a reasonable split with visible misses; richer descriptions help, and calibrating from real outcomes (metrics shipped in [v3.3.0](#v330-changelog)) is the likely next step.
 - **Project brief format — mostly resolved:** `PROJECT.md` (what) and `ARCHITECTURE.md` (how) change only through `histos guide`, and since v3.1 `PROJECT.md` has a required structure; whether `ARCHITECTURE.md` needs one too is still open.
-- **Answering `/resume` from a phone** (Telegram, after v4.2's notifications). Today `yolo start` and `yolo resume` need a terminal and the vault's name, precisely so that nothing but the human at their machine can start yolo; a remote `/resume` would break that, so it first needs a way to authenticate the human (a one-time code, say).
+- **Answering `/resume` from a phone** (Telegram, after v4.3's notifications). Today `yolo start` and `yolo resume` need a terminal and the vault's name, precisely so that nothing but the human at their machine can start yolo; a remote `/resume` would break that, so it first needs a way to authenticate the human (a one-time code, say).
 - **Folder structure — partially resolved:** cards live in `content/<id>.md` (see [canvas-schema.md](canvas-schema.md)); additional subfolders like `content/drafts/` remain open.
 
 ## Scope and prior art

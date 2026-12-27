@@ -13,22 +13,29 @@ from .errors import HistosError
 from .fsutil import write_text_atomic
 
 CANVAS_FILENAME = "project.canvas"
-RETIRED_FILENAME = "retired.canvas"  # cards yolo took off the board (replan.py): never done work
 
-# Leyenda de estado (docs/canvas-schema.md)
+# A card's color is its status (docs/canvas-schema.md). Obsidian's six presets, and its own colors
+# where they weren't enough or looked too much alike.
 BLOCKED = "1"
-IN_PROGRESS = "2"
+IN_PROGRESS = "#2F6FED"  # blue. Up to 4.0.3 it was the orange preset, too close to yellow: see load()
 PENDING_REVIEW = "3"
 APPROVED = "4"
 DEPENDENCY_CHANGE_REQUEST = "5"
 BACKLOG = "6"
+FROZEN = "#A9D6F5"            # ice blue: a line set aside, waiting for the human
+DISCARDED = "#6E7681"         # gray: the human declared it dead
+BRANCH_NOT_TAKEN = "#EDE8DC"  # off-white: another result came out (derived, branches.py)
+EXPLORED = "#FF9ECF"          # pink: explored, but it proves nothing until the human promotes it
 
-# Backlog/Blocked are recomputed freely in both directions from the graph. In progress
-# only ever drops to Blocked (it's never restored from here: an unblocked card lands in
-# Backlog and needs 'assign' again). Pending review/Change request/Approved are left
-# alone entirely: a human action sits behind them, the graph alone can't derive them.
-_FREELY_DERIVED_COLORS = {BLOCKED, BACKLOG}
-_DEMOTABLE_TO_BLOQUEADA = _FREELY_DERIVED_COLORS | {IN_PROGRESS}
+SETTLED = frozenset({APPROVED, DISCARDED, BRANCH_NOT_TAKEN})  # nothing left to do or decide
+CLOSED = SETTLED | {EXPLORED}                                 # nothing left to work on
+
+_OLD_COLORS = {"2": IN_PROGRESS}
+_OWN_COLORS = {c.upper(): c for c in (IN_PROGRESS, FROZEN, DISCARDED, BRANCH_NOT_TAKEN, EXPLORED)}
+
+# What an arrow's label can say. Any other label is the human's own note and changes nothing.
+OUTCOMES = ("yes", "no", "inconclusive")
+EXPLORE_LABEL = "explore"
 
 CARD_WIDTH = 280
 CARD_HEIGHT = 100
@@ -47,7 +54,7 @@ GROUP_ID_PREFIX = "histos:"
 UNCONNECTED_GROUP_ID = "histos:unconnected"
 DONE_GROUP_ID = "histos:done"
 UNCONNECTED_GROUP_LABEL = "Not connected: no dependencies either way"
-DONE_GROUP_LABEL = "Done: approved, and everything that depends on them too"
+DONE_GROUP_LABEL = "Done: nothing left to do in them, nor in what depends on them"
 _GROUP_PADDING = 60
 _GRID_GAP = 60
 _BLOCK_GAP = 200
@@ -66,10 +73,34 @@ _ARROW_END_OFFSET = 7
 _ARROW_HANDLE_MIN = 70
 _ARROW_HANDLE_MAX = 150
 _CURVE_SAMPLES = 40
-_GRID_STATUS_ORDER = [IN_PROGRESS, PENDING_REVIEW, DEPENDENCY_CHANGE_REQUEST, BLOCKED, BACKLOG, APPROVED]
+_GRID_STATUS_ORDER = [IN_PROGRESS, PENDING_REVIEW, DEPENDENCY_CHANGE_REQUEST, FROZEN, BLOCKED, BACKLOG, EXPLORED,
+                      APPROVED, DISCARDED, BRANCH_NOT_TAKEN]
 
 LEGEND_ID = "legend"
-_LEGEND_ROWS = """## Status legend (Histos)
+_LEGEND_FOOTER = "\nDetail: docs/canvas-schema.md in the Histos repo.\n"
+_LEGEND_PATH = "\nA magenta arrow is the critical path: histos repaints it, never your own colors.\n"
+LEGEND_TEXT = """## Status legend (Histos)
+
+| Color | Status |
+|---|---|
+| \U0001F7E3 purple | Backlog |
+| \U0001F535 blue | In progress |
+| \U0001F534 red | Blocked (derived, don't assign by hand) |
+| \U0001F7E1 yellow | Proposal pending review: your turn |
+| \U0001F7E2 green | Approved |
+| ice blue | Frozen: set aside, waiting for you |
+| gray | Discarded: only you do it |
+| off-white | Branch not taken (derived) |
+| pink | Explored: proves nothing until you promote it |
+| cyan | Dependency change request |
+
+An arrow with **if yes**, **if no** or **if inconclusive** only opens with that result.
+""" + _LEGEND_PATH + _LEGEND_FOOTER
+LEGEND_WIDTH = 520
+LEGEND_HEIGHT = 500
+# Legends Histos wrote before; one still exactly like this is upgraded in place. One the human
+# edited is never touched.
+_ROWS_BEFORE_4_1 = """## Status legend (Histos)
 
 | Color | Status |
 |---|---|
@@ -80,12 +111,7 @@ _LEGEND_ROWS = """## Status legend (Histos)
 | \U0001F535 cyan | Dependency change request |
 | \U0001F7E2 green | Approved |
 """
-_LEGEND_FOOTER = "\nDetail: docs/canvas-schema.md in the Histos repo.\n"
-LEGEND_TEXT = _LEGEND_ROWS + "\nA magenta arrow is the critical path: histos repaints it, never your own colors.\n" + _LEGEND_FOOTER
-LEGEND_HEIGHT = 300
-# Legends Histos wrote before; one still exactly like this is upgraded in place. One the human
-# edited is never touched.
-OLDER_LEGEND_TEXTS = frozenset({_LEGEND_ROWS + _LEGEND_FOOTER})
+OLDER_LEGEND_TEXTS = frozenset({_ROWS_BEFORE_4_1 + _LEGEND_FOOTER, _ROWS_BEFORE_4_1 + _LEGEND_PATH + _LEGEND_FOOTER})
 
 
 def vault_canvas_path(vault_root: Path) -> Path:
@@ -99,7 +125,21 @@ def load(vault_root: Path) -> dict:
             f"can't find {CANVAS_FILENAME} in {vault_root} -- run 'histos init' first"
         )
     with path.open("r", encoding="utf-8") as f:
-        return json.load(f)
+        return current_colors(json.load(f))
+
+
+def current_color(color: object) -> object:
+    """A status color as this version writes it: one from an older board, or in lower case."""
+    return _OWN_COLORS.get(color.upper(), _OLD_COLORS.get(color, color)) if isinstance(color, str) else color
+
+
+def current_colors(data: dict) -> dict:
+    """Boards from before 4.1 are read as they are, and get the new colors on their next save."""
+    if isinstance(data, dict):
+        for node in data.get("nodes") or []:
+            if isinstance(node, dict) and node.get("type") == "file" and "color" in node:
+                node["color"] = current_color(node["color"])
+    return data
 
 
 def save(vault_root: Path, data: dict) -> None:
@@ -211,6 +251,23 @@ def _free_y_near(taken: list[tuple[float, float]], height: int, ideal: int, down
     return math.ceil(min((y for y in candidates if fits(y)), key=lambda y: (abs(y - ideal), y)))
 
 
+def conditions(edge: dict) -> frozenset[str]:
+    """The results that open this arrow: `if no`, `if no or inconclusive`. Empty: it has no condition."""
+    label = str(edge.get("label") or "").strip().lower()
+    if not label.startswith("if "):
+        return frozenset()
+    wanted = [w.strip() for w in label[3:].split(" or ")]
+    return frozenset(wanted) if all(w in OUTCOMES for w in wanted) else frozenset()
+
+
+def condition_label(outcomes: Iterable[str]) -> str:
+    return "if " + " or ".join(o for o in OUTCOMES if o in set(outcomes))
+
+
+def is_exploring(edge: dict) -> bool:
+    return str(edge.get("label") or "").strip().lower() == EXPLORE_LABEL
+
+
 def dependency_edges(data: dict) -> list[dict]:
     ids = {c["id"] for c in cards(data)}
     return [e for e in data.get("edges", []) if e["fromNode"] in ids and e["toNode"] in ids]
@@ -222,9 +279,26 @@ def normalize_edge_sides(data: dict) -> None:
         e["toSide"] = EDGE_TO_SIDE
 
 
+def _behind_a_label(dep_edges: list[dict]) -> set[str]:
+    """The cards that some arrow with a condition, or of an exploration, leads to, however far."""
+    after: dict[str, list[str]] = defaultdict(list)
+    for e in dep_edges:
+        after[e["fromNode"]].append(e["toNode"])
+    todo = [e["toNode"] for e in dep_edges if conditions(e) or is_exploring(e)]
+    seen: set[str] = set()
+    while todo:
+        card_id = todo.pop()
+        if card_id not in seen:
+            seen.add(card_id)
+            todo.extend(after[card_id])
+    return seen
+
+
 def prune_redundant_edges(data: dict) -> list[tuple[str, str]]:
-    """Removes arrows already implied by a longer path (transitive reduction); returns them as (from, to)."""
+    """Removes arrows already implied by a longer path (transitive reduction); returns them as (from, to).
+    Never one with a label, nor one that reaches a card on a branch: the longer path may not be taken."""
     dep_edges = dependency_edges(data)
+    on_branch = _behind_a_label(dep_edges)
     children: dict[str, set[str]] = defaultdict(set)
     parents: dict[str, list[str]] = defaultdict(list)
     for e in dep_edges:
@@ -242,7 +316,7 @@ def prune_redundant_edges(data: dict) -> list[tuple[str, str]]:
 
     redundant = [
         e for e in dep_edges
-        if any(e["toNode"] in descendants[w] for w in children[e["fromNode"]] if w != e["toNode"])
+        if e["toNode"] not in on_branch and any(e["toNode"] in descendants[w] for w in children[e["fromNode"]] if w != e["toNode"])
     ]
     removed = {id(e) for e in redundant}
     data["edges"] = [e for e in data.get("edges", []) if id(e) not in removed]
@@ -271,7 +345,7 @@ def arrange(data: dict, set_aside_done: bool = False, prune_redundant: bool = Fa
             dependents[u].append(v)
         done = {
             cid for cid, c in by_id.items()
-            if c["color"] == APPROVED and all(by_id[d]["color"] == APPROVED for d in dependents[cid])
+            if c["color"] in SETTLED and all(by_id[d]["color"] in SETTLED for d in dependents[cid])
         }
     loose_open = [c for cid, c in by_id.items() if cid not in connected and cid not in done]
     loose_done = [c for cid, c in by_id.items() if cid not in connected and cid in done]
@@ -706,21 +780,25 @@ def build_legend_node() -> dict:
         "id": LEGEND_ID,
         "type": "text",
         "x": 0,
-        "y": -320,
-        "width": 520,
+        "y": -20 - LEGEND_HEIGHT,
+        "width": LEGEND_WIDTH,
         "height": LEGEND_HEIGHT,
         "text": LEGEND_TEXT,
     }
 
 
-def add_edge(data: dict, from_id: str, to_id: str) -> None:
+def add_edge(data: dict, from_id: str, to_id: str, label: str | None = None) -> None:
+    """Between two cards there's a single arrow: with a label, one already there takes it."""
     edge_id = f"{from_id}->{to_id}"
     edges = data.setdefault("edges", [])
-    if any(e["fromNode"] == from_id and e["toNode"] == to_id for e in edges):
-        return
+    for e in edges:
+        if e["fromNode"] == from_id and e["toNode"] == to_id:
+            if label:
+                e["label"] = label
+            return
     edges.append({
         "id": edge_id, "fromNode": from_id, "toNode": to_id,
-        "fromSide": EDGE_FROM_SIDE, "toSide": EDGE_TO_SIDE,
+        "fromSide": EDGE_FROM_SIDE, "toSide": EDGE_TO_SIDE, **({"label": label} if label else {}),
     })
 
 
@@ -760,35 +838,3 @@ def detect_cycle(data: dict) -> Optional[list[str]]:
         if color[node_id] == WHITE:
             dfs(node_id)
     return cycle
-
-
-def recompute_blocked(data: dict) -> bool:
-    """Blocked is derived from the graph (docs/canvas-schema.md): a card is Blocked while
-    any dependency isn't Approved yet, whatever its previous state -- including one already
-    assigned (In progress), e.g. after 'histos link' gave it a new, unapproved dependency.
-    Backlog/Blocked switch freely both ways. In progress only drops to Blocked; it's never
-    restored from here (a card that gets unblocked lands in Backlog and needs 'assign'
-    again). Pending review/Change request/Approved are left alone: a human action sits
-    behind them, the graph alone can't derive them.
-    Returns True if anything changed.
-    """
-    changed = False
-    by_id = {c["id"]: c for c in cards(data)}
-    for card in cards(data):
-        color = card.get("color")
-        if color not in _DEMOTABLE_TO_BLOQUEADA:
-            continue
-        deps = incoming_edges(data, card["id"])
-        all_approved = all(
-            by_id.get(e["fromNode"], {}).get("color") == APPROVED for e in deps
-        )
-        if not all_approved:
-            target = BLOCKED
-        elif color in _FREELY_DERIVED_COLORS:
-            target = BACKLOG
-        else:
-            target = color
-        if color != target:
-            card["color"] = target
-            changed = True
-    return changed

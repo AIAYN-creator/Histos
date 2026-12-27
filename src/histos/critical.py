@@ -79,8 +79,8 @@ def _dependencies(vault_root: Path | None, data: dict, open_ids: set[str]) -> di
 
 def compute(data: dict, weights: dict[str, float], vault_root: Path | None = None,
             by_count: bool = False) -> CriticalPath:
-    """The heaviest chain of open (not approved) cards. `weights` has every open card's hours."""
-    order = [c["id"] for c in canvas.cards(data) if c["color"] != canvas.APPROVED]
+    """The heaviest chain of open cards. `weights` has every open card's hours."""
+    order = [c["id"] for c in canvas.cards(data) if c["color"] not in canvas.CLOSED]
     if not order:
         return CriticalPath(cards=[], hours=None if by_count else 0.0)
     position = {cid: n for n, cid in enumerate(order)}

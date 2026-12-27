@@ -15,11 +15,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import (canvas, checks, cli_adapter, config, context_pack, contract, events, execution, frontmatter, gitops, http_adapter, lock,
-               edit_blocks, operations, oracle, vault_sync, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
+               edit_blocks, measure, operations, oracle, vault_sync, workers, yolo, yolo_budget, yolo_edits, yolo_ops)
 from .errors import HistosError
 from .execution import Outcome, Run
 from .hostqueue import Slots, submit, uses_repo
-from .yolo_next import BUILD, REVIEW, STOP, WAIT
+from .yolo_next import BUILD, MEASURE, REVIEW, STOP, WAIT
 
 ORACLE = "oracle"  # a job's third kind: the tests of a build, before it's proposed
 
@@ -53,12 +53,14 @@ NO_TOOLS = "You have no tools: judge with what is written below."
 class Job:
     kind: str
     card: str
-    worker: workers.Worker
+    worker: workers.Worker | None   # None: Histos itself, measuring
     identity: str
     model: str | None
     snapshot: gitops.Snapshot | None = None
     scratch: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
     draft: contract.Draft | None = field(default=None, repr=False)  # ORACLE: what will be proposed
+    shot: measure.Shot | None = field(default=None, repr=False)      # MEASURE
+    held: object = field(default=None, repr=False)                   # MEASURE: its lock, until it's written down
     tested: dict = field(default_factory=dict, repr=False)          # ORACLE: the content it runs on
 
 
@@ -192,7 +194,7 @@ class Runner:
                 return False
             if action.kind == WAIT:
                 break
-            start = self._start_build if action.kind == BUILD else self._start_review
+            start = {BUILD: self._start_build, REVIEW: self._start_review, MEASURE: self._start_measure}[action.kind]
             if start(action.card):
                 launched = True
                 self._sync(f"{action.card}, {action.kind} started")
@@ -281,6 +283,38 @@ class Runner:
         self.running[future] = job
         return True
 
+    # --- measure ---
+    def _start_measure(self, card_id: str) -> bool:
+        """The program runs in a thread like a worker, but it's Histos's own: no agent takes part."""
+        if measure.is_running(self.vault):
+            return False  # somebody is taking one by hand
+        held = measure.only_one(self.vault, card_id)
+        held.__enter__()
+        try:
+            shot = measure.begin(self.vault, card_id, Path(self._state()["repo"]))
+        except HistosError as e:
+            held.__exit__(None, None, None)
+            self._dirty_tree(str(e))
+            return True
+        if shot is None:
+            held.__exit__(None, None, None)
+            print(f"'{card_id}' frozen: its measurement was cut short")
+            return True
+        job = Job(MEASURE, card_id, None, measure.WORKER, None, shot=shot, held=held)
+        self.running[self.pool.submit(measure.execute, shot)] = job
+        return True
+
+    def _after_measure(self, job: Job, future: Future) -> None:
+        try:
+            result = future.result()
+        except Exception as e:  # noqa: BLE001 -- the shot is spent whatever went wrong
+            result = measure.Result(problem=f"{type(e).__name__}: {e}")
+        try:
+            measure.finish(self.vault, job.shot, result)
+        finally:
+            job.held.__exit__(None, None, None)
+        print(f"'{job.card}' measured: {result.outcome}" if result.outcome else f"'{job.card}' frozen: {result.problem}")
+
     # --- review ---
     def _start_review(self, card_id: str) -> bool:
         state = self._state()
@@ -339,6 +373,9 @@ class Runner:
 
     # --- results (main thread) ---
     def _finish(self, job: Job, future: Future) -> None:
+        if job.kind == MEASURE:
+            self._after_measure(job, future)
+            return
         if job.kind == ORACLE:
             self._after_oracle(job, future)
             return

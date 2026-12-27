@@ -27,7 +27,7 @@ from pathlib import Path
 
 import yaml
 
-from . import canvas, decisions, events, headings, operations, undo
+from . import branches, canvas, decisions, events, headings, operations, undo
 from .errors import HistosError
 from .fsutil import write_text_atomic
 from .lock import locked
@@ -36,7 +36,7 @@ PLAN_FILENAME = "plan.yaml"
 _FEEDBACK_FILENAME = ".plan_feedback.json"
 _ARCHIVE_SUBDIR = "plans"
 _TOP_KEYS = {"summary", "cards"}
-_CARD_KEYS = {"id", "title", "description", "done_when", "depends_on"}
+_CARD_KEYS = {"id", "title", "description", "done_when", "depends_on", "if"}
 _REQUIRED_CARD_KEYS = ("id", "title", "done_when")
 
 # Thresholds of the warnings (plans.warnings)
@@ -54,6 +54,11 @@ class PlanCard:
     done_when: str
     description: str | None = None
     depends_on: list[str] = field(default_factory=list)
+    conditions: dict[str, list[str]] = field(default_factory=dict)  # dependency -> the answers that open it
+
+    def shown_dependencies(self) -> list[str]:
+        return [d + (f" ({canvas.condition_label(self.conditions[d])})" if d in self.conditions else "")
+                for d in self.depends_on]
 
 
 @dataclass
@@ -122,15 +127,36 @@ def parse(text: str) -> Plan:
         if not isinstance(depends_on, list) or not all(isinstance(d, str) for d in depends_on):
             card_errors.append(f"{where}: 'depends_on' must be a list of card ids")
             depends_on = []
+        conditions = _conditions(item.get("if"), depends_on)
+        if isinstance(conditions, str):
+            card_errors.append(f"{where}: {conditions}")
         errors += card_errors
         if not card_errors:
             cards.append(PlanCard(id=item["id"].strip(), title=item["title"].strip(),
                                   done_when=item["done_when"].strip(),
                                   description=description.strip() if description else None,
-                                  depends_on=[d.strip() for d in depends_on]))
+                                  depends_on=[d.strip() for d in depends_on], conditions=conditions))
     if errors:
         raise HistosError("the plan is not valid:\n" + "\n".join(f"  - {e}" for e in errors))
     return Plan(summary=summary.strip(), cards=cards)
+
+
+def _conditions(raw: object, depends_on: list[str]) -> dict[str, list[str]] | str:
+    """`if: {med-gap: no}`, or a list of answers. A bare yes or no is a boolean for YAML."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        return "'if' must be a mapping: dependency -> yes, no or inconclusive"
+    found = {}
+    for dep, answers in raw.items():
+        answers = [{True: "yes", False: "no"}.get(a, a) if isinstance(a, bool) else a
+                   for a in (answers if isinstance(answers, list) else [answers])]
+        if not answers or not all(a in canvas.OUTCOMES for a in answers):
+            return f"'if' of '{dep}' must be one or more of {', '.join(canvas.OUTCOMES)}"
+        if dep not in [d.strip() for d in depends_on]:
+            return f"'if' names '{dep}', which isn't in its depends_on"
+        found[dep] = answers
+    return found
 
 
 def structural_errors(plan: Plan, data: dict) -> list[str]:
@@ -286,8 +312,9 @@ def approve(vault_root: Path) -> ApproveResult:
             created.append(operations.create_card(
                 vault_root, data, card.id, card.title, description=card.description,
                 depends_on=card.depends_on, done_when=card.done_when,
+                labels={d: canvas.condition_label(a) for d, a in card.conditions.items()},
             ))
-        canvas.recompute_blocked(data)
+        branches.recompute(vault_root, data)
         canvas.save(vault_root, data)
     except BaseException:
         for md_path in written:  # the canvas wasn't saved: no card exists, so no file either

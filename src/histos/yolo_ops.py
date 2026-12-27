@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import canvas, config, events, frontmatter, gitops, lock, notify, operations, workers, yolo, yolo_budget, yolo_summary
+from . import branches, canvas, config, events, frontmatter, gitops, lock, notify, operations, workers, yolo, yolo_budget, yolo_summary
 from .errors import HistosError
 from .yolo_next import STOP, Action, decide, left, to_park
 
@@ -86,7 +86,7 @@ def _set_backlog(vault_root: Path, data: dict, card_id: str, note: str) -> None:
         meta["status_note"] = note
         frontmatter.write(md_path, meta, body)
     card["color"] = canvas.BACKLOG
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
 
 
@@ -127,7 +127,7 @@ def end(vault_root: Path, state: dict, reason: str, *, finish: bool = False) -> 
     finished = finish or reason in yolo.FINISHING
     if state.get("status") == yolo.STATUS_RUNNING:
         state["ended_at"] = yolo.now()
-        state["left"] = left(canvas.load(vault_root), state)
+        state["left"] = left(canvas.load(vault_root), state, vault_root)
         state["usage"] = spent(vault_root, state)
     else:
         reason = state.get("stop_reason") or reason
@@ -148,7 +148,8 @@ def notify_stopped(vault_root: Path, state: dict) -> None:
         reason = s.reason[:1].upper() + s.reason[1:]
         notify.notify(f"Histos yolo: {vault_root.resolve().name}",
                       f"{reason}. {len(s.approved)} approved, {len(s.parked)} parked"
-                      + (f", {len(s.replanned)} board changes" if s.replanned else "") + ".", vault_root=vault_root)
+                      + (f", {len(s.measured)} measured" if s.measured else "")
+                      + (f", {len(s.replanned)} explorations added" if s.replanned else "") + ".", vault_root=vault_root)
     except Exception:  # noqa: BLE001 -- best effort
         pass
 
