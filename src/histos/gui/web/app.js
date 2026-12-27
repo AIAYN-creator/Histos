@@ -10,16 +10,22 @@ function ready(fn) {
 // (see docs/canvas-schema.md) so the two stay visually consistent.
 var STATUS_COLORS = {
   "1": "#c62828", // Blocked -- red
-  "2": "#e67700", // In progress -- orange
+  "#2F6FED": "#2f6fed", // In progress -- blue
   "3": "#d4a300", // Proposal pending review -- yellow
   "4": "#2e7d32", // Approved -- green
   "5": "#0097a7", // Dependency change request -- cyan
   "6": "#7c4dff", // Backlog -- purple
+  "#A9D6F5": "#7fc4ef", // Frozen -- ice blue
+  "#6E7681": "#6e7681", // Discarded -- gray
+  "#EDE8DC": "#cfc8b8", // Branch not taken -- off-white
+  "#FF9ECF": "#ff9ecf", // Explored -- pink
 };
 
-var IN_PROGRESS_COLOR = "2";
+var IN_PROGRESS_COLOR = "#2F6FED";
 var PENDING_COLOR = "3";
 var APPROVED_COLOR = "4";
+// Nothing left to work on: no estimate, no model to approve.
+var CLOSED_COLORS = [APPROVED_COLOR, "#6E7681", "#EDE8DC", "#FF9ECF"];
 
 ready(function () {
   var api = window.pywebview.api;
@@ -27,6 +33,7 @@ ready(function () {
   var currentCardId = null;
   var currentGuideName = null;
   var cardEvalCache = {};
+  var decidesBranch = {}; // card id -> approving it takes an outcome
 
   var views = {
     picker: document.getElementById("view-picker"),
@@ -154,6 +161,9 @@ ready(function () {
     } else if (card.proposed_model) {
       container.appendChild(makeBadge("proposed: " + card.proposed_model + "?", "badge-model-proposed"));
     }
+    if (card.outcome) {
+      container.appendChild(makeBadge("result: " + card.outcome, "badge-outcome"));
+    }
     if (card.worker) {
       container.appendChild(makeBadge("worker: " + card.worker, "badge-worker"));
     }
@@ -228,7 +238,7 @@ ready(function () {
       container.appendChild(desc);
     }
 
-    if (groupColor !== APPROVED_COLOR && card.estimate) {
+    if (CLOSED_COLORS.indexOf(groupColor) === -1 && card.estimate) {
       var estText = formatCardEstimate(card.estimate);
       if (estText) {
         var estEl = document.createElement("span");
@@ -363,7 +373,7 @@ ready(function () {
 
     var awaiting = [];
     groups.forEach(function (group) {
-      if (group.color === APPROVED_COLOR) {
+      if (CLOSED_COLORS.indexOf(group.color) !== -1) {
         return;
       }
       group.cards.forEach(function (card) {
@@ -741,6 +751,7 @@ ready(function () {
         var hintEl = document.getElementById("getting-started-hint");
         groupsEl.textContent = "";
         cardEvalCache = {};
+        decidesBranch = {};
 
         if (!res.ok) {
           errorEl.textContent = res.error;
@@ -769,6 +780,7 @@ ready(function () {
         res.data.groups.forEach(function (group) {
           group.cards.forEach(function (card) {
             cardEvalCache[card.id] = card.eval_results || null;
+            decidesBranch[card.id] = card.decides_branch === true;
           });
         });
 
@@ -802,6 +814,8 @@ ready(function () {
     document.getElementById("detail-actions").hidden = false;
     document.getElementById("reject-feedback").value = "";
     document.getElementById("detail-status").textContent = "";
+    document.getElementById("outcome-form").hidden = !decidesBranch[cardId];
+    document.getElementById("outcome-select").value = "";
 
     var evalsEl = document.getElementById("detail-evals");
     evalsEl.textContent = "";
@@ -904,7 +918,15 @@ ready(function () {
   });
 
   document.getElementById("approve-btn").addEventListener("click", function () {
-    api.approve(vaultPath, currentCardId).then(function (res) {
+    var outcome = null;
+    if (decidesBranch[currentCardId]) {
+      outcome = document.getElementById("outcome-select").value;
+      if (!outcome) {
+        document.getElementById("detail-status").textContent = "The plan branches at this card: say what came out.";
+        return;
+      }
+    }
+    api.approve(vaultPath, currentCardId, outcome).then(function (res) {
       if (!res.ok) {
         document.getElementById("detail-status").textContent = res.error;
         return;

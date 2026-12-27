@@ -487,6 +487,12 @@ button:disabled {
   border-color: #f8bbd0;
 }
 
+.badge-outcome {
+  background: #eceff1;
+  color: #263238;
+  border-color: #90a4ae;
+}
+
 .badge-worker {
   background: #f5f5f5;
   color: #444;
