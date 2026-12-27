@@ -34,7 +34,7 @@ The loop that works best — the same one Histos v3 was built with, card by card
 3. **The agent proposes everything that just got unblocked.**
 4. Again.
 
-Each turn leaves the board clean: nothing orange halfway, nothing purple that could have been proposed. When the board looks tangled after a batch of approvals, `histos arrange`.
+Each turn leaves the board clean: nothing blue halfway, nothing purple that could have been proposed. When the board looks tangled after a batch of approvals, `histos arrange`.
 
 **Let the numbers work for you, not the other way round:**
 - **Review the critical path first.** If several cards are yellow, the ones on the magenta arrows decide when the project ends; the others have slack.
@@ -69,7 +69,7 @@ Before you go:
 2. Approve them all at once (one `model ... --approved ... --authorized` per model).
 3. Check `histos status`: nothing under "Waiting for your model approval".
 
-When you come back, review the yellow cards first; then the orange ones that ran out of attempts — their `eval_results` say why; then decide about the untouched ones.
+When you come back, review the yellow cards first; then the blue ones that ran out of attempts — their `eval_results` say why; then the frozen ones, and the measurements (`histos yolo status` lists what each answered); then decide about the untouched ones.
 
 ## 8. Tuning the filter
 

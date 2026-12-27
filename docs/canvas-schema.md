@@ -53,26 +53,40 @@ A card's `file` must sit directly in `content/`: no `/`, `\` or `:` in the name.
 
 ## Color → status
 
-A card's color (the `color` field, preset `"1"`–`"6"`) **is** its status — never duplicated anywhere else:
+A card's color (the `color` field: a preset, `"1"`–`"6"`, or a hex color) **is** its status — never duplicated anywhere else:
 
 | Preset | Color | Status |
 |---|---|---|
 | `"1"` | red | Blocked |
-| `"2"` | orange | In progress |
+| `"#2F6FED"` | blue | In progress |
 | `"3"` | yellow | Proposal pending review |
 | `"4"` | green | Approved |
 | `"5"` | cyan | Dependency change request |
 | `"6"` | purple | Backlog |
+| `"#A9D6F5"` | ice blue | Frozen: set aside for the human |
+| `"#6E7681"` | gray | Discarded, by the human |
+| `"#EDE8DC"` | off-white | Branch not taken (derived) |
+| `"#FF9ECF"` | pink | Explored: done, but it proves nothing until the human promotes it |
+
+Until v4.1 In progress was the preset `"2"` (orange), too close to yellow. Histos reads it as the same status and writes the new blue the next time it saves. Older versions of Histos refuse a board with the new colors, so update the terminal tool and the desktop app together.
 
 A `file` card without `color` isn't managed by Histos (added by hand in Obsidian, or corrupted data) — the schema rejects it because `color` is required on `cardNode`, and that's intentional: the schema validation itself is the detection mechanism.
 
-**Blocked is a derived status**, not something the agent or the human assigns by hand: the CLI computes it by checking whether *all* of a card's incoming edges point to nodes already Approved (color `"4"`). Nothing stops you from setting color `"1"` manually, but the CLI treats that as a signal to recompute, not as a source of truth.
+**Blocked is a derived status**, not something the agent or the human assigns by hand: the CLI computes it by checking whether *all* of a card's incoming edges point to nodes already Approved (color `"4"`), and what each arrow with a condition asks for. **Branch not taken** is derived the same way. Nothing stops you from setting color `"1"` manually, but the CLI treats that as a signal to recompute, not as a source of truth.
 
 **Dependency change request (`"5"`) is reserved:** it's part of the legend, but no command sets it yet — in practice the agent asks for authorization in the conversation (`AGENTS.md` rule 4) and then passes `--authorized`. A card only turns cyan if someone sets that color by hand; `histos status` and the desktop app still list it under its own heading, and the CLI never recomputes it.
 
 ## Edges — dependency semantics
 
 `fromNode → toNode` means **"toNode depends on fromNode"**: fromNode must reach Approved before toNode can leave Blocked. This matches the canvas's left-to-right, Gantt-style layout and the spec's default (`toEnd` = `"arrow"` points at toNode, i.e. at whatever gets unblocked).
+
+**Arrows with a condition:** an arrow whose label is `if yes`, `if no`, `if inconclusive` or several joined with `or` (`if no or inconclusive`) opens only if its card answered that. The answer is the card's `outcome`: a measurement's result, or what the human said with `approve --outcome`. A discarded card answers `no`. Any other label is yours and changes nothing. From them Histos derives:
+
+- A card is **Branch not taken** when an arrow it needs can't open any more. It passes on to what comes after it.
+- Where branches meet, the one not taken doesn't hold the rest up: a dependency that won't happen is excused if another one, still alive, hangs from the same decision. Without such an alternative, the card isn't taken either.
+- `arrange` moves the cards of a branch like any other, but never removes an arrow with a condition, nor one that reaches a card on a branch.
+
+An arrow labelled `explore`, written by `yolo replan`, accepts a card that is only Explored.
 
 **Sides:** Histos always writes `"fromSide": "right"` and `"toSide": "left"` on dependency edges, and rewrites them on every save. Both are optional in JSON Canvas, but when they're missing Obsidian picks a side the first time it saves the file, based on where the cards happen to be at that moment — top/bottom on a tall board — and then keeps it forever, even after the cards move. Edges between anything other than two cards (e.g. an arrow you drew to a text note) are left as they are.
 
@@ -97,7 +111,11 @@ Whatever Obsidian/JSON Canvas doesn't interpret natively lives as YAML frontmatt
 | `approved_model` | string | `model --approved --authorized` | the human's choice, which may differ from the proposed one. A `classify` that changes the tier clears both models |
 | `proposed_executor` | string | `model --executor`, `model --proposed-executor` | opt-in external executor identifier proposed for the card (only when `executors.enabled: true`) |
 | `approved_executor` | string | `model --executor`, `model --approved-executor --authorized` | the human-approved executor recorded on the card and used to group estimates/metrics. A tier-changing `classify` clears both executors and emits `executor_cleared` |
-| `approved_by` | `human` \| `agent:<reviewer>` | `approve`, `yolo review --approve` | who approved the card. `agent:<reviewer>` only from a yolo session's reviewer (v4.0); an approved card without the field was approved by a human. `status` marks agent approvals, `report` adds who approved each card, and `doctor` warns when an agent approval isn't in the event log |
+| `approved_by` | `human` \| `agent:<reviewer>` \| `histos` | `approve`, `yolo review --approve`, `measure run` | who approved the card. `histos` is a measurement. `agent:<reviewer>` only from a yolo session's reviewer (v4.0); an approved card without the field was approved by a human. `status` marks agent approvals, `report` adds who approved each card, and `doctor` warns when an agent approval isn't in the event log |
+| `outcome` | `yes` \| `no` \| `inconclusive` | `measure run`, `approve --outcome` | what the card answered; its arrows with a condition open by it |
+| `measure`, `measure_proposed` | mapping | `measure approve`, `measure propose` | the [measurement](#measurements), approved or waiting for the human |
+| `exploratory` | boolean | `yolo replan` | added during a yolo session: once approved, it's Explored |
+| `promoted` | string | `promote` | when the human let the plan rest on it |
 | `human_hours` | number | `done --hours` | what a task you did yourself took. Missing when you didn't say |
 | `proposed_by` | string | `propose` | the worker that wrote the pending proposal; cleared by `reject`. A yolo reviewer can never be it |
 | `yolo_role` | `orchestrator` \| `builder` \| `reviewer` | `propose` | `proposed_by`'s role in the yolo session it proposed in; cleared by `reject` |
@@ -307,6 +325,7 @@ cards:
     title: Implement the format
     done_when: Every command writes it, with tests.
     depends_on: [dec-format]        # cards in this plan, or already on the board
+    if: {dec-format: "yes"}         # optional: only if that card answers this (or a list of answers)
 ```
 
 - **No tier in the plan:** a card is classified right before it's worked (`histos classify`), since its tier depends on the approved content of its dependencies.
@@ -315,6 +334,25 @@ cards:
 - **`done_when`** goes into the card's frontmatter and initial body, and `histos context` shows it; `add-card --done-when "..."` sets it on a single card.
 - **Levels and warnings:** `histos plan diff` shows the plan by levels (level 1 can start once the plan is approved; a dependency on an unapproved board card is marked `(waits for <id>)`) and then its warnings, or `No warnings.`. `plan propose` prints the same warnings to stderr without failing. There are three: a loose card (in a plan of more than one card, it depends on nothing and nothing depends on it), a card with more than 5 dependencies, and a vague `done_when` (under 5 words, or an empty phrase like "done" or "funciona"). They never block approval: the human decides.
 - One plan is pending at a time: proposing another replaces it. A rejection's feedback is shown by `histos plan diff` until the next plan is proposed.
+
+## Measurements
+
+A card is a measurement when Histos, and no agent, takes it: it runs a program and closes with what comes out ([usage.md](usage.md#yolo-for-research)). `histos measure propose <id> --file <spec.yaml>` writes this in its frontmatter, and `histos measure approve <id>` (human) freezes it:
+
+```yaml
+question: Is the gap negative? Yes means the order is inverted.   # what a yes and a no mean
+command: [python, measure_gap.py, "{case}"]   # a list, never a shell line; {case} is replaced
+known:                                        # at least one that must answer yes and one no
+  - {case: planted-negative, expect: "yes"}
+  - {case: planted-positive, expect: "no"}
+real: molecule-1                              # measured once
+timeout_sec: 3600                             # per case; 3600 by default
+```
+
+- **The program** runs in the root of the repository. Its last line of output must be exactly `yes`, `no` or `inconclusive`, with exit code 0. Anything else is no answer.
+- **What the approval covers:** the whole specification and which cards each answer opens. Its digest goes in the event log, and that is what `measure run` checks: change either and the human has to approve it again.
+- **`measure run`** needs the repository with nothing uncommitted and, in a yolo session, on its branch. It writes the start in the log, runs the known cases and, if they all come out as expected and leave no files behind, the real one. An answer closes the card as Approved with its `outcome`. No answer freezes it: a known case that fails, a crash, a time-out or a run cut short. Either way the card gets a `## Measurement n` section with the commit and every case, and the full output stays in `.histos/measures/`.
+- **Once:** another run needs the human's `histos reopen <id> --reason "..."`. What came out before stays in the card and in the log.
 
 ## Event log
 
@@ -343,7 +381,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `vault_created` | `init` | `version` |
 | `config_added` | `init --add-config`, when it added something | `files` |
 | `card_created` | `add-card` | `title`, `depends_on` |
-| `dependency_added` | `link` | `depends_on` |
+| `dependency_added` | `link` | `depends_on`, and `condition` if it has one |
 | `dependency_removed` | `link --remove` | `depends_on` |
 | `yolo_committed` | yolo runner, after `gitops.integrate` | `commit`, `branch`, `push_pending` |
 | `worker_started` | yolo runner, `execute_card` | `worker`, `role`, `identity`, `host`, `slot`, `prompt` (size only, never the text) |
@@ -351,10 +389,16 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `oracle_finished` | yolo runner, after running `oracle.command` | `identity`, `outcome` (`success`, `failed`, `timeout`), `code`, `seconds`, `output` (size only) |
 | `output_rejected` | yolo runner, when a worker's output breaks the contract | `role`, `identity`, `reason` (`no_output_section`, `several_output_sections`, `empty`, `too_large`, `bad_verdict`, `missing_feedback`, `bad_blocks`, `no_blocks`, `not_written`, `not_writable`, `changed_in_tests`); never the output itself |
 | `yolo_started` | `yolo start` (human) | `session`, `branch`, `run`, `budget`, `models`, `reviewer_model`, `until` and `allow_replan` if set |
+| `frozen` | `freeze`, or a person | `reason`, `by` |
+| `discarded` / `reopened` | `discard` / `reopen` (human) | `reason` |
+| `promoted` | `promote` (human) | — |
+| `measure_proposed` / `measure_approved` | `measure propose` / `measure approve` (human) | — / `digest` |
+| `measure_checked` | `measure check` | `passed`, `known`, `known_passed` |
+| `measure_started` / `measure_finished` | `measure run`, or the yolo runner | `attempt`, `commit` / `attempt`, `outcome` (`null` without an answer), `problem`, `known`, `known_passed` |
 | `yolo_resumed` | `yolo resume` (human) | `session` |
-| `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `dirty_tree`: the repository has changes Histos didn't make, `backlog_empty`: every card is approved, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
+| `yolo_stopped` | `yolo stop`, or the loop on its own | `reason` (`human`, `budget`, `deadline`: past `--until`, `branch_guard`, `worker_down`: a worker's server doesn't answer, `dirty_tree`: the repository has changes Histos didn't make, `backlog_empty`: no card is left to work on, `waiting_for_human`: cards are left, but only you can unblock them), `finished` (`true` for the last two and for `yolo stop --finish`) |
 | `yolo_parked` | the loop, or `yolo park` | `reason` (`attempts`, `rejections`, `review_attempts`, `human_only`, `no_worker`, `no_model`, `context_too_big`, or the builder's) |
-| `yolo_replanned` | `yolo replan` | `by`, `action` (`add`, `link`, `unlink`, `retire`), `reason`, `depends_on` if any, and `setbacks` on a retired card that had them: how many of its attempts were rejected or failed. `add` and the dependency changes also record their usual event |
+| `yolo_replanned` | `yolo replan` | `by`, `reason`, and `depends_on` if any. The usual `card_created` goes with it |
 | `unassigned` | `unassign` | `worker`, `takeover`, `idle` (nothing done since `assigned`: that agent stretch isn't counted) |
 | `described` | `describe` | `fields` (names only) |
 | `assigned` | `assign`, one per card | `by`, `takeover`, `previous_worker` |
@@ -363,7 +407,7 @@ Every command that changes the vault records what it did in `.histos/events.json
 | `executor_proposed` / `executor_approved` / `executor_cleared` | `model`, `classify` | `executor` (plus `reason: "reclassified"` on tier change) |
 | `proposed` | `propose` that passed the evals | `attempt` (or `null` without evals), `words`, `lines` |
 | `proposal_refused` | `propose` that failed the evals | `attempt`, `failed` (eval names), `words`, `lines` |
-| `approved` / `rejected` | `approve` / `reject`, or `yolo review` | `approved_by` (`human` or `agent:<reviewer>`), `words`, `lines` of the approved text / `feedback`, `rejected_by`. From a yolo reviewer whose model is known, also `reviewer_model` and `reviewer_model_source`: `requested` (Histos named it in the command) or `declared` (only the configuration says so) |
+| `approved` / `rejected` | `approve` / `reject`, or `yolo review` | `approved_by` (`human` or `agent:<reviewer>`), `outcome` and `explored` if they apply, `words`, `lines` of the approved text / `feedback`, `rejected_by`. From a yolo reviewer whose model is known, also `reviewer_model` and `reviewer_model_source`: `requested` (Histos named it in the command) or `declared` (only the configuration says so) |
 | `done` | `done` (human) | `note`, `hours` (either can be `null`). The card goes to Approved; its time is never part of the agents' estimates |
 | `retry` / `edit_accepted` | `retry` / `accept-edit` | — |
 | `guide_proposed` / `guide_approved` / `guide_rejected` | `guide ...` | `file`, plus `words`/`lines`, or `feedback` and `recorded_in` (where the decision went, or `null`) |

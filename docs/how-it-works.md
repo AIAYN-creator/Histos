@@ -85,11 +85,15 @@ A card's *type* is its id prefix (`dec-x` → `dec`, `cap3` → `cap`), only in 
 | Status | Color | Preset | Meaning |
 |---|---|---|---|
 | Backlog | purple | `"6"` | Pending task, not started yet |
-| In progress | orange | `"2"` | The agent (or a subagent) or the user is working on it |
+| In progress | blue | `"#2F6FED"` | The agent (or a subagent) or the user is working on it |
 | Blocked | red | `"1"` | Can't start because it depends on a card that isn't approved yet (derived status, computed by the CLI) |
 | Proposal pending review | yellow | `"3"` | The agent proposed content, it passed the evals, and it's waiting for approval |
 | Dependency change request | cyan | `"5"` | Reserved for an agent waiting for authorization to change the dependency graph. No command sets it yet: in practice the agent asks in the conversation ([`AGENTS.md`](../src/histos/templates/AGENTS.md) rule 4) before passing `--authorized` |
 | Approved | green | `"4"` | Change accepted by the user and applied to the real content |
+| Frozen | ice blue | `"#A9D6F5"` | Set aside for the user: a line that makes no sense any more, or a measurement with no answer |
+| Discarded | gray | `"#6E7681"` | The user declared it dead |
+| Branch not taken | off-white | `"#EDE8DC"` | The plan branched and went the other way (derived status) |
+| Explored | pink | `"#FF9ECF"` | Done, but nothing in the plan rests on it until the user promotes it |
 
 ## Metadata
 
