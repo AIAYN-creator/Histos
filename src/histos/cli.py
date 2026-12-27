@@ -36,6 +36,7 @@ from .commands.plans import cmd_plan
 from .commands.yolo import cmd_yolo
 from .commands.prices import cmd_prices
 from .commands.routing import cmd_classify, cmd_context, cmd_guide, cmd_implement, cmd_model
+from .commands.measure import cmd_measure
 from .commands.research import cmd_discard, cmd_freeze, cmd_promote, cmd_reopen
 from .commands.tasks import cmd_done
 
@@ -157,6 +158,23 @@ def build_parser() -> argparse.ArgumentParser:
                    help="what came out, for a card where the plan branches")
     p.set_defaults(func=cmd_approve)
 
+    p = sub.add_parser("measure", help="an experiment's measurement: the human freezes it, Histos takes it once")
+    measure_sub = p.add_subparsers(dest="measure_action", required=True)
+    g = measure_sub.add_parser("propose", help="the agent proposes command, known cases and real case (YAML)")
+    g.add_argument("id")
+    g.add_argument("--file", required=True, help="the specification, see docs/canvas-schema.md")
+    g = measure_sub.add_parser("show", help="the measurement of a card, and what each answer opens (read only)")
+    g.add_argument("id")
+    g = measure_sub.add_parser("approve", help="(human, needs a terminal) freeze the measurement; asks for the card's name")
+    g.add_argument("id")
+    g = measure_sub.add_parser("check", help="runs only the known cases, as often as needed, to build the instrument")
+    g.add_argument("id")
+    g.add_argument("--repo", default=None, help="where the instrument is (default: the yolo session's repository)")
+    g = measure_sub.add_parser("run", help="Histos takes the measurement: the known cases and, once, the real one")
+    g.add_argument("id")
+    g.add_argument("--repo", default=None, help="where the instrument is (default: the yolo session's repository)")
+    p.set_defaults(func=cmd_measure)
+
     p = sub.add_parser("freeze", help="sets a line of the plan aside for the human; the rest goes on")
     p.add_argument("id")
     p.add_argument("--reason", required=True)
@@ -168,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", required=True)
     p.set_defaults(func=cmd_discard)
 
-    p = sub.add_parser("reopen", help="(human, needs a terminal) a frozen or discarded card goes on")
+    p = sub.add_parser("reopen", help="(human, needs a terminal) a frozen or discarded card goes on; or measure again")
     p.add_argument("id")
     p.add_argument("--reason", required=True)
     p.set_defaults(func=cmd_reopen)

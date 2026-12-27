@@ -83,14 +83,20 @@ def discard(vault_root: Path, card_id: str, reason: str) -> list[str]:
 
 @locked("reopen")
 def reopen(vault_root: Path, card_id: str, reason: str) -> str:
-    """(Human) a frozen or discarded card goes back to the plan. Returns its state."""
+    """(Human) a frozen or discarded card goes back to the plan, and a measurement may be taken
+    again: what the previous one gave stays written in the card and in the log. Returns its state."""
+    from . import measure  # it builds on this module
+
     reason = _reason(reason)
     data, card = _card(vault_root, card_id)
-    if card["color"] not in (canvas.FROZEN, canvas.DISCARDED):
-        raise HistosError(f"'{card_id}' is {operations.STATE_NAMES[card['color']]}: only frozen and discarded cards "
-                          "can be reopened")
+    measured = measure.is_measure(vault_root, card)
+    allowed = (canvas.FROZEN, canvas.DISCARDED) + ((canvas.APPROVED,) if measured else ())
+    if card["color"] not in allowed:
+        raise HistosError(f"'{card_id}' is {operations.STATE_NAMES[card['color']]}: only frozen and discarded cards, "
+                          "and measurements already taken, can be reopened")
     before = operations.STATE_NAMES[card["color"]]
-    settle(vault_root, data, card, canvas.BACKLOG, status_note=f"reopened: {reason}", worker=None)
+    settle(vault_root, data, card, canvas.BACKLOG, status_note=f"reopened: {reason}", worker=None,
+           **({branches.OUTCOME_KEY: None, operations.APPROVED_BY_KEY: None} if measured else {}))
     events.emit("reopened", card=card_id, reason=reason, was=before)
     return operations.STATE_NAMES[card["color"]]
 

@@ -1,24 +1,25 @@
 """The yolo state machine (dec-yolo-loop sections 0-3, dec-yolo-workers section 2).
 
-`decide` is the only thing that chooses what happens next: build <card>, review <card>, wait or
-stop <reason>. `histos yolo next --as ID` prints it (a session without --run); `yolo start --run`
+`decide` is the only thing that chooses what happens next: build <card>, review <card>, measure
+<card>, wait or stop <reason>. `histos yolo next --as ID` prints it (a session without --run); `yolo start --run`
 walks it. Same state, same answer -- --run is just a loop over it.
 
 `to_park` says which cards have to leave the session first: 3 attempts spent, 3 rejections by a
 reviewer, or a proposal that got no valid review in 3 tries (it stays a proposal, for the human).
 Both are counted from events.jsonl, so they hold in both modes. The proposal of a human_only card
-leaves too: only the human decides on it.
+leaves too, and so does a card where the plan branches: only the human decides on them. A
+measurement is nobody's to build or review: Histos takes it (measure.py).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import canvas, contract, critical, events, frontmatter, gitops, human_only, operations, private, yolo, yolo_budget, yolo_time
+from . import canvas, contract, critical, events, frontmatter, gitops, human_only, measure, operations, private, yolo, yolo_budget, yolo_time
 from .errors import HistosError
 from .hostqueue import uses_repo
 
-BUILD, REVIEW, WAIT, STOP = "build", "review", "wait", "stop"
+BUILD, REVIEW, MEASURE, WAIT, STOP = "build", "review", "measure", "wait", "stop"
 MAX_REJECTIONS = 3
 
 
@@ -119,6 +120,8 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     humans = human_only.patterns(vault_root, state)
     parked |= {c["id"] for c in canvas.cards(data)
                if c["color"] == canvas.PENDING_REVIEW and human_only.decides(data, c["id"], humans)}
+    pending_measures, measuring = _measurements(vault_root, data)
+    parked |= {cid for cid, why in pending_measures.items() if why}  # they wait for the human
     order = _ordered(vault_root, data)
     color = {c["id"]: c["color"] for c in canvas.cards(data)}
 
@@ -132,6 +135,13 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
                 if as_identity and (as_identity in session.builders_of(card_id) or as_identity == taken.get(card_id)):
                     continue
                 return Action(REVIEW, card_id)
+
+    # A measurement needs committed code, and the working tree has a single owner.
+    code_under_way = any(uses_repo(c) and color.get(c) in (canvas.IN_PROGRESS, canvas.PENDING_REVIEW)
+                         for c in mine if c not in parked)
+    cut = [c for c in measuring if c not in busy and not measure.is_running(vault_root)]
+    if can_build and cut:
+        return Action(MEASURE, cut[0])  # its run was cut short: `begin` freezes it for the human
 
     if can_build:
         for card_id in order:  # under way: keep going (a failed attempt, a resumed session)
@@ -147,11 +157,17 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
                 continue
             if closing and card_id not in mine:
                 continue  # only what's under way (e.g. a rejected card) goes on
+            if card_id in pending_measures:
+                if code_under_way or measuring:
+                    continue
+                return Action(MEASURE, card_id)
+            if uses_repo(card_id) and measuring:
+                continue
             if uses_repo(card_id) and owner and owner != card_id:
                 continue  # one code card owns the working tree until it's integrated or parked
             return Action(BUILD, card_id)
 
-    outstanding = busy or any(color.get(c) in (canvas.IN_PROGRESS, canvas.PENDING_REVIEW)
+    outstanding = busy or measuring or any(color.get(c) in (canvas.IN_PROGRESS, canvas.PENDING_REVIEW)
                               for c in mine if c not in parked)
     if outstanding:
         return Action(WAIT)
@@ -164,6 +180,28 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
         return Action(WAIT)
     done = all(c in canvas.CLOSED for c in color.values())
     return Action(STOP, reason=yolo.BACKLOG_EMPTY if done else yolo.WAITING_FOR_HUMAN)
+
+
+def _measurements(vault_root: Path, data: dict) -> tuple[dict[str, str | None], list[str]]:
+    """(the measurements in Backlog, each with why Histos can't take it yet or None; those under way)."""
+    waiting, running, log = {}, [], None
+    for card in canvas.cards(data):
+        if card["color"] not in (canvas.BACKLOG, canvas.IN_PROGRESS) or not measure.is_measure(vault_root, card):
+            continue
+        if card["color"] == canvas.IN_PROGRESS:
+            running.append(card["id"])
+        else:
+            log = events.read(vault_root) if log is None else log
+            waiting[card["id"]] = measure.not_ready(vault_root, data, card, log)
+    return waiting, running
+
+
+def unapproved_measurements(vault_root: Path, data: dict) -> dict[str, str]:
+    """Every open measurement the session would stop at, and why: said before it starts."""
+    log = events.read(vault_root)
+    return {c["id"]: why for c in canvas.cards(data)
+            if c["color"] in (canvas.BACKLOG, canvas.BLOCKED) and measure.is_measure(vault_root, c)
+            and (why := measure.not_ready(vault_root, data, c, log))}
 
 
 def waiting_merge(data: dict, state: dict) -> dict[str, str]:
@@ -192,6 +230,7 @@ def left(data: dict, state: dict, vault_root: Path | None = None) -> list[dict]:
         merges = waiting_merge(data, state)
     except (HistosError, OSError):
         merges = {}  # a session can always stop, even if its repository is gone
+    measures = _measurements(vault_root, data)[0] if vault_root is not None else {}
     out = []
     for card_id, card in by_id.items():
         if card["color"] in canvas.CLOSED:
@@ -204,6 +243,8 @@ def left(data: dict, state: dict, vault_root: Path | None = None) -> list[dict]:
             why = "blocked by " + ", ".join(needs)
         elif card["color"] == canvas.FROZEN:
             why = _note(vault_root, card) or "frozen"
+        elif measures.get(card_id):
+            why = measures[card_id]
         elif card_id in merges:
             why = f"waits for you to merge {merges[card_id]} into {state['branch']}"
         else:

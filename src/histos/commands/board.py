@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, branches, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, mirror, operations, pauses, plans, private, tokens, undo, validation, vault_sync, yolo
+from .. import archive, branches, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, measure, mirror, operations, pauses, plans, private, tokens, undo, validation, vault_sync, yolo, yolo_next
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -212,6 +212,9 @@ def cmd_unassign(args: argparse.Namespace) -> int:
         if card["color"] != canvas.IN_PROGRESS:
             print(f"error: '{card_id}' isn't In progress -- nothing to let go of", file=sys.stderr)
             return 1
+        if measure.is_measure(vault_root, card):
+            print(f"error: Histos is measuring '{card_id}': nobody lets go of it", file=sys.stderr)
+            return 1
         holder = frontmatter.read(canvas.card_file_path(vault_root, card))[0].get(operations.WORKER_KEY)
         if holder != worker and not args.takeover:
             print(f"error: '{card_id}' is worked by {holder or 'nobody recorded'}, not {worker} -- "
@@ -261,6 +264,10 @@ def cmd_assign(args: argparse.Namespace) -> int:
             return 1
         if card["color"] in _DECIDED:
             print(f"error: '{card_id}' is {operations.STATE_NAMES[card['color']]}, can't be assigned", file=sys.stderr)
+            return 1
+        if measure.is_measure(vault_root, card):
+            print(f"error: '{card_id}' is a measurement: Histos takes it, nobody works it "
+                  f"(histos measure run {card_id})", file=sys.stderr)
             return 1
         if card["color"] == canvas.IN_PROGRESS and not args.takeover:
             holder = frontmatter.read(canvas.card_file_path(vault_root, card))[0].get(operations.WORKER_KEY)
@@ -416,6 +423,9 @@ def cmd_status(args: argparse.Namespace) -> int:
                 bits.append(f"proposed executor {c.proposed_executor}")
             entries.append(f"{c.id} ({', '.join(bits)})")
         print(f"Waiting for your model approval: {', '.join(entries)}")
+    unapproved = yolo_next.unapproved_measurements(vault_root, canvas.load(vault_root))
+    if unapproved:
+        print(f"Measurements waiting for you: {', '.join(unapproved)}  ('histos measure approve <id>' to read and freeze one)")
     path = result.critical_path
     if path is not None and path.cards:
         size = f"{len(path.cards)} card{'s' if len(path.cards) != 1 else ''}"

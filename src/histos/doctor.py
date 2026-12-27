@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from . import branches, canvas, checks, config, evals, events, frontmatter, operations, pauses, prices, validation
+from . import branches, canvas, checks, config, evals, events, frontmatter, measure, operations, pauses, prices, validation
 
 # The template's revision goes up only when its text changes, so a new Histos with the same rules
 # doesn't ask anyone to copy the file again. Up to 4.0.2 the stamp was the version of Histos.
@@ -144,7 +144,8 @@ def _check_unclassified(vault_root: Path, cards_meta: list[tuple[dict, dict]]) -
     if not config.config_path(vault_root).exists():
         return Finding("unclassified_cards", "ok", "no histos.config.yaml (tiers not active)")
     missing = [card["id"] for card, meta in cards_meta
-               if card.get("color") not in canvas.CLOSED and not meta.get("proposed_tier")]
+               if card.get("color") not in canvas.CLOSED and not meta.get("proposed_tier")
+               and not measure.has_spec(meta)]
     if missing:
         fix = f"histos classify {' '.join(missing)}" if len(missing) <= 4 else "histos classify --all"
         return Finding("unclassified_cards", "warn", f"{len(missing)} open card(s) without proposed_tier: {', '.join(missing)}", fix)
@@ -162,7 +163,7 @@ def _check_content_untouched(vault_root: Path, data: dict) -> Finding:
 
 def _check_in_progress_model(cards_meta: list[tuple[dict, dict]]) -> Finding:
     missing = [card["id"] for card, meta in cards_meta
-               if card.get("color") == canvas.IN_PROGRESS and not meta.get("approved_model")]
+               if card.get("color") == canvas.IN_PROGRESS and not meta.get("approved_model") and not measure.has_spec(meta)]
     if missing:
         return Finding(
             "in_progress_model", "warn",

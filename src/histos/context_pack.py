@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import canvas, context, contract, frontmatter, gitops, operations, private
+from . import canvas, context, contract, frontmatter, gitops, measure, operations, private
 from .errors import HistosError
 from .hostqueue import REPO_TYPES
 
@@ -74,7 +74,8 @@ def build(vault_root: Path, repo: Path, card_id: str, writable: list[str], max_t
     room = (max_tokens or DEFAULT_MAX_TOKENS) * (ANSWER_SHARE - 1) // ANSWER_SHARE
 
     tracked = _tracked(vault_root, repo)
-    about = _card(card, meta, body)
+    note = measure.instrument_note(vault_root, data, card_id)
+    about = _card(card, meta, body) + (f"\n\n{note}" if note else "")
     cited, notes = _cited("\n".join([about, *map(str, meta.get("sources") or [])]), tracked, repo)
     contents: dict[str, str] = {}
     for path in cited:

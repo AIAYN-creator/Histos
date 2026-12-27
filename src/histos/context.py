@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import canvas, frontmatter, guides, operations, private
+from . import canvas, frontmatter, guides, measure, operations, private
 
 # Proposals per cycle when evals keep failing -- so an unattended agent doesn't burn tokens forever.
 MAX_ATTEMPTS = 3
@@ -90,6 +90,9 @@ def dependencies(vault_root: Path, data: dict, card: dict) -> list[tuple[dict, s
 
 def card_sections(vault_root: Path, data: dict, card: dict) -> list[str]:
     sections = [render_card(vault_root, card, "Card", with_feedback=True)]
+    note = measure.instrument_note(vault_root, data, card["id"])
+    if note:
+        sections.append(note)
     for dep, label in dependencies(vault_root, data, card):
         sections.append(render_card(vault_root, dep, label))
     return sections

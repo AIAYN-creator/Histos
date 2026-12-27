@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .. import canvas, config, events, frontmatter, gitops, human_only, lock, mirror, notify, operations, oracle, pauses, replan, vault_sync, workers
+from .. import canvas, config, events, frontmatter, gitops, human_only, lock, measure, mirror, notify, operations, oracle, pauses, replan, vault_sync, workers
 from .. import yolo, yolo_budget, yolo_edits, yolo_next, yolo_ops, yolo_schedule, yolo_summary, yolo_time
 from ..errors import HistosError
 from ..hostqueue import REPO_TYPES
@@ -74,6 +74,13 @@ def _announce_until(until: str | None) -> None:
     if until:
         at = yolo_time.show(events.parse_ts(until))
         print(f"time limit: no new cards after {at}; cards under way may run longer")
+
+
+def _announce_measurements(vault_root: Path) -> None:
+    """Before confirming: what would stop a line of the plan with nobody there to answer."""
+    data = canvas.load(vault_root)
+    for card_id, why in yolo_next.unapproved_measurements(vault_root, data).items():
+        print(f"this session will stop at '{card_id}': {why}")
 
 
 def _check_reviewer_model(vault_root: Path, model: str) -> None:
@@ -265,6 +272,7 @@ def cmd_yolo_start(args: argparse.Namespace) -> int:
     if args.run:
         _announce_oracle(plan["oracle"])
     _announce_until(plan["until"])
+    _announce_measurements(vault_root)
     ignores = _announce_sync(vault_root) if args.run else []
     if not CONFIRM(vault_root):
         return 1
@@ -462,6 +470,8 @@ def cmd_yolo_park(args: argparse.Namespace) -> int:
             if card is None:
                 raise HistosError(f"card '{args.id}' doesn't exist")
             holder = frontmatter.read(canvas.card_file_path(vault_root, card))[0].get(operations.WORKER_KEY)
+            if measure.is_measure(vault_root, card):
+                raise HistosError(f"'{args.id}' is a measurement: nobody parks it")
             if holder != args.as_identity:
                 raise HistosError(f"only the builder working on '{args.id}' parks it (worker: {holder})")
             yolo_ops.park(vault_root, state, args.id, args.reason.strip(), data)
