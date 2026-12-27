@@ -4,20 +4,6 @@ What's coming, what shipped, and the ideas and questions behind it. Every releas
 
 ## Next
 
-### v4.1: yolo for research
-
-Iterating until the tests are green is good engineering. Iterating until a result looks right is cheating, and an agent does it without meaning to. In research the plan is a hypothesis too: a night shouldn't be lost because a result changed it. v4.1 tells the two kinds of work apart.
-
-- **Build** is what yolo already does: a card is repeated until its checks pass. For an experiment, the thing to build is the *instrument*, a program that answers `yes`, `no` or `inconclusive`, and it's tested on cases whose answer is known.
-- **Measure** is done by Histos, never by an agent. The human approves beforehand the command, the known cases, the real case and what each answer opens. When its turn comes, Histos checks the known cases again and runs the real one once. A `no` closes the card as well as a `yes`. Measuring again needs the human, and no attempt is erased.
-- **Explore** is free and proves nothing. With `--allow-replan`, the orchestrator can add cards for what nobody foresaw. They end up pink, and nothing in the plan rests on them until the human promotes them. It can only add: never retire a card nor loosen a dependency.
-- **Arrows with a condition** (`if yes`, `if no`, `if inconclusive`) draw plan B on the board from the start. The branch not taken goes off-white and doesn't hold up what comes after both.
-- **Only the human declares a hypothesis dead** (`discard`). Agents may freeze a line and go on with the rest.
-
-Known limits: an agent can run the real case on its own while it builds, a bad criterion is still bad once frozen, and a question with no known cases can be explored but not measured.
-
-Left for later: building two independent instruments from the same specification and a third one when they disagree. Until then it's done by hand, with two build cards and a measurement that compares them.
-
 ### v4.2: a home server works the queue
 
 The code shipped in v4.0.3 as experimental: it has automated tests, but it hasn't run yet against a real llama-server, nor between two machines over ssh. v4.2 is that trial, what it asks for, and the guide.
@@ -77,6 +63,20 @@ Ideas for later versions, none committed yet — roughly from most to least like
 - Still open from earlier versions: git as an optional history backend for the content, calendar/date-based scheduling, pulling external context automatically (e.g. Overleaf's `.tex` via its Git integration), `content/` subfolder conventions, and a translated desktop app.
 
 ## Shipped
+
+### v4.1.0 ([CHANGELOG](../CHANGELOG.md#410---2026-12-27))
+
+Yolo for research. Iterating until the tests are green is good engineering. Iterating until a result looks right is cheating, and an agent does it without meaning to. In research the plan is a hypothesis too: a night shouldn't be lost because a result changed it. v4.1 tells the two kinds of work apart.
+
+- **Build** is what yolo already does: a card is repeated until its checks pass. For an experiment, the thing to build is the *instrument*, a program that answers `yes`, `no` or `inconclusive`, and it's tested on cases whose answer is known.
+- **Measure** is done by Histos, never by an agent. The human approves beforehand the command, the known cases, the real case and what each answer opens. When its turn comes, Histos checks the known cases again and runs the real one once. A `no` closes the card as well as a `yes`. Measuring again needs the human, and no attempt is erased.
+- **Explore** is free and proves nothing. With `--allow-replan`, the orchestrator can add cards for what nobody foresaw. They end up pink, and nothing in the plan rests on them until the human promotes them. It can only add: never retire a card nor loosen a dependency.
+- **Arrows with a condition** (`if yes`, `if no`, `if inconclusive`) draw plan B on the board from the start. The branch not taken goes off-white and doesn't hold up what comes after both.
+- **Only the human declares a hypothesis dead** (`discard`). Agents may freeze a line and go on with the rest.
+
+Known limits: an agent can run the real case on its own while it builds, a bad criterion is still bad once frozen, and a question with no known cases can be explored but not measured.
+
+Left for later: building two independent instruments from the same specification and a third one when they disagree. Until then it's done by hand, with two build cards and a measurement that compares them.
 
 ### v4.0.0 ([CHANGELOG](../CHANGELOG.md#400---2026-12-09))
 

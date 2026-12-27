@@ -4,13 +4,27 @@ All notable changes to Histos. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-27
+
+Yolo for research. Repeating until the tests pass is good engineering; repeating until a result looks right is cheating. Histos now tells them apart, and a night isn't lost because the answer was no. How to use it: [Yolo for research](docs/usage.md#yolo-for-research).
+
+**Update the terminal tool and the desktop app together.** Boards get new colors the first time this version saves them, and older versions refuse them.
+
 ### Added
 
-- **`yolo start --allow-replan [N]`** (`replan.py`): in a session without `--run`, the orchestrator may add cards, change dependencies and retire cards with `histos yolo replan`, up to N times (20) and always with a reason. Without the flag nothing changes. It can't touch a card under way, proposed or approved, retire one set aside for you or in `human_only`, or take a card out from behind a `human_only` one you haven't approved. Retired cards go to `retired.canvas`, and `yolo status` and the closing notification show every change.
+- **Measurements** (`histos measure propose | show | approve | check | run`, `measure.py`). You freeze the command, the cases whose answer is known, the real case and what each answer opens. Agents build the program with `check`, which only runs the known cases. Then Histos, and no agent, runs the real one once, from committed code. `yes`, `no` and `inconclusive` all close the card; no answer freezes it. Yolo does it by itself, with and without `--run`, and goes on without waiting for you.
+- **Arrows with a condition** (`branches.py`): `if yes`, `if no`, `if inconclusive`, or several. With `link` and `add-card --if`, or `if:` in a plan. The branch not taken doesn't hold up what comes after both. `arrange` moves those cards, but never removes those arrows.
+- **`histos approve <id> --outcome yes|no|inconclusive`**, needed for a card where the plan branches; the desktop app asks for it too. No agent reviewer can close such a card.
+- **Four states:** Frozen (ice blue), Discarded (gray), Branch not taken (off-white) and Explored (pink). They only show up on boards that use them.
+- **`histos freeze`**, for agents and for you, sets a line of the plan aside while the rest goes on. **`histos discard`**, **`reopen`** and **`promote`** are only yours: they need a terminal and the card's name.
+- **`yolo start --allow-replan [N]`** (`replan.py`): in a session without `--run`, the orchestrator may add up to N cards (20) that explore what nobody foresaw, each with a reason. They prove nothing until you promote them, and it can't change or retire what was planned.
+- **`doctor`** points out a branch waiting on a card approved without an outcome.
 
 ### Changed
 
-- **`AGENTS.md`, revision 3**, explains when an agent may replan. `doctor` asks vaults to copy it.
+- **In progress is blue**, no longer orange, which was too close to the yellow of a pending review. Existing boards change on their own.
+- **`AGENTS.md`, revision 3**, explains how to work a question with an uncertain answer. `doctor` asks vaults to copy it.
+- A session with nothing left says "no card is left to work on" instead of "every card is approved".
 
 ## [4.0.3] - 2026-12-26
 
@@ -369,6 +383,8 @@ Found in the v3 audit (dependency scan, static analysis, manual review of every 
 
 First version: the formal `.canvas` schema, card frontmatter, the CLI (`init`, `add-card`, `link`, `describe`, `assign`, `context`, `propose`, `diff`, `approve`, `reject`, `status`, `validate`) and the agent instructions (`AGENTS.md`/`CLAUDE.md`).
 
+[4.1.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.1.0
+[4.0.3]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.3
 [4.0.2]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.2
 [4.0.1]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.1
 [4.0.0]: https://github.com/AIAYN-creator/Histos/releases/tag/v4.0.0
