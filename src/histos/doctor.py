@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from . import canvas, checks, config, evals, events, frontmatter, operations, pauses, prices, validation
+from . import branches, canvas, checks, config, evals, events, frontmatter, operations, pauses, prices, validation
 
 # The template's revision goes up only when its text changes, so a new Histos with the same rules
 # doesn't ask anyone to copy the file again. Up to 4.0.2 the stamp was the version of Histos.
@@ -144,7 +144,7 @@ def _check_unclassified(vault_root: Path, cards_meta: list[tuple[dict, dict]]) -
     if not config.config_path(vault_root).exists():
         return Finding("unclassified_cards", "ok", "no histos.config.yaml (tiers not active)")
     missing = [card["id"] for card, meta in cards_meta
-               if card.get("color") != canvas.APPROVED and not meta.get("proposed_tier")]
+               if card.get("color") not in canvas.CLOSED and not meta.get("proposed_tier")]
     if missing:
         fix = f"histos classify {' '.join(missing)}" if len(missing) <= 4 else "histos classify --all"
         return Finding("unclassified_cards", "warn", f"{len(missing)} open card(s) without proposed_tier: {', '.join(missing)}", fix)
@@ -174,7 +174,7 @@ def _check_in_progress_model(cards_meta: list[tuple[dict, dict]]) -> Finding:
 
 def _check_done_when(cards_meta: list[tuple[dict, dict]]) -> Finding:
     missing = [card["id"] for card, meta in cards_meta
-               if card.get("color") != canvas.APPROVED and not str(meta.get(operations.DONE_WHEN_KEY) or "").strip()]
+               if card.get("color") not in canvas.CLOSED and not str(meta.get(operations.DONE_WHEN_KEY) or "").strip()]
     if missing:
         return Finding(
             "done_when_missing", "warn",
@@ -182,6 +182,17 @@ def _check_done_when(cards_meta: list[tuple[dict, dict]]) -> Finding:
             f"add done_when to content/<id>.md and run: histos accept-edit {' '.join(missing)}",
         )
     return Finding("done_when_missing", "ok", "all open cards define done_when")
+
+
+def _check_branches(data: dict, cards_meta: list[tuple[dict, dict]]) -> Finding:
+    """A branch waits for ever if the card it hangs from was approved without saying what came out."""
+    silent = [card["id"] for card, meta in cards_meta if card.get("color") == canvas.APPROVED
+              and branches.decides_a_branch(data, card["id"]) and meta.get(branches.OUTCOME_KEY) not in canvas.OUTCOMES]
+    if silent:
+        return Finding("branches", "warn", f"the plan branches at {', '.join(silent)}, approved without an outcome: "
+                       "what hangs from there waits for ever",
+                       "take the condition off with histos link <id> --remove, and link it again without --if")
+    return Finding("branches", "ok", "every branch of the plan has its answer, or is still waiting for it")
 
 
 def _check_parked_notes(cards_meta: list[tuple[dict, dict]]) -> Finding:
@@ -378,6 +389,7 @@ def diagnose(vault_root: Path) -> DoctorResult:
     findings.append(_check_content_untouched(vault_root, data))
     findings.append(_check_in_progress_model(cards_meta))
     findings.append(_check_done_when(cards_meta))
+    findings.append(_check_branches(data, cards_meta))
     findings += _check_sync(vault_root)
     findings.append(_check_parked_notes(cards_meta))
     findings.append(_check_agent_approvals(vault_root, cards_meta))

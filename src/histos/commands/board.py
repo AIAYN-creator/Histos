@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import archive, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, mirror, operations, pauses, plans, private, tokens, undo, validation, vault_sync, yolo
+from .. import archive, branches, canvas, config, doctor, estimates, evals, events, frontmatter, guides, human_only, mirror, operations, pauses, plans, private, tokens, undo, validation, vault_sync, yolo
 from ._shared import _all_registered_sources, _sync_permissions_deny, _vault_root, _with_vault_lock
 
 
@@ -38,6 +38,10 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _condition(args: argparse.Namespace) -> str | None:
+    return canvas.condition_label(args.condition) if args.condition else None
+
+
 @_with_vault_lock
 def cmd_add_card(args: argparse.Namespace) -> int:
     if not canvas.is_valid_card_id(args.id):
@@ -60,6 +64,9 @@ def cmd_add_card(args: argparse.Namespace) -> int:
         return 1
 
     depends_on = args.depends_on or []
+    if args.condition and not depends_on:
+        print("error: --if goes with --depends-on", file=sys.stderr)
+        return 1
     if depends_on and not args.authorized:
         print(
             "error: --depends-on touches the dependency graph and needs explicit human "
@@ -78,7 +85,7 @@ def cmd_add_card(args: argparse.Namespace) -> int:
     try:
         node = operations.create_card(
             vault_root, data, args.id, args.title, description=args.description, depends_on=depends_on,
-            done_when=args.done_when,
+            done_when=args.done_when, label=_condition(args),
         )
     except canvas.HistosError as e:
         print(f"error: {e}", file=sys.stderr)
@@ -105,6 +112,10 @@ def cmd_link(args: argparse.Namespace) -> int:
         print(f"error: card '{args.id}' doesn't exist", file=sys.stderr)
         return 1
 
+    if args.condition and not args.depends_on:
+        print("error: --if goes with --depends-on", file=sys.stderr)
+        return 1
+
     if not args.authorized:
         print(
             "error: 'link' touches the dependency graph and needs explicit human "
@@ -129,7 +140,7 @@ def cmd_link(args: argparse.Namespace) -> int:
             return 1
 
     for dep in args.depends_on:
-        canvas.add_edge(data, dep, args.id)
+        canvas.add_edge(data, dep, args.id, _condition(args))
 
     cycle = canvas.detect_cycle(data)
     if cycle:
@@ -137,10 +148,11 @@ def cmd_link(args: argparse.Namespace) -> int:
         return 1
 
     undo.stage(vault_root, [canvas.vault_canvas_path(vault_root)])
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
-    events.emit("dependency_added", card=args.id, depends_on=list(args.depends_on))
-    print(f"'{args.id}' now depends on: {', '.join(args.depends_on)}")
+    label = _condition(args)
+    events.emit("dependency_added", card=args.id, depends_on=list(args.depends_on), **({"condition": label} if label else {}))
+    print(f"'{args.id}' now depends on: {', '.join(args.depends_on)}" + (f" ({label})" if label else ""))
     return 0
 
 
@@ -219,9 +231,12 @@ def cmd_unassign(args: argparse.Namespace) -> int:
         idle = _idle_since_assigned(vault_root, card_id)
         events.emit("unassigned", card=card_id, worker=holder, takeover=holder != worker, idle=idle)
         print(f"'{card_id}' -> Backlog{' (no work done: its time since the assignment is not counted)' if idle else ''}")
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
     return 0
+
+
+_DECIDED = frozenset({canvas.FROZEN, canvas.DISCARDED, canvas.BRANCH_NOT_TAKEN, canvas.EXPLORED})
 
 
 @_with_vault_lock
@@ -234,7 +249,7 @@ def cmd_assign(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
 
     for card_id in args.ids:
         card = canvas.find_card(data, card_id)
@@ -243,6 +258,9 @@ def cmd_assign(args: argparse.Namespace) -> int:
             return 1
         if card["color"] == canvas.BLOCKED:
             print(f"error: '{card_id}' is Blocked, can't be assigned yet", file=sys.stderr)
+            return 1
+        if card["color"] in _DECIDED:
+            print(f"error: '{card_id}' is {operations.STATE_NAMES[card['color']]}, can't be assigned", file=sys.stderr)
             return 1
         if card["color"] == canvas.IN_PROGRESS and not args.takeover:
             holder = frontmatter.read(canvas.card_file_path(vault_root, card))[0].get(operations.WORKER_KEY)
@@ -362,6 +380,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     hidden = private.patterns(vault_root)
     humans = human_only.current(vault_root)
     for group in result.groups:
+        if not group.cards and group.color in _DECIDED:
+            continue  # only boards that branch or explore have these
         by_agents = sum(1 for c in group.cards if (c.approved_by or "").startswith(operations.AGENT_PREFIX))
         agents_note = f", {by_agents} by agents" if by_agents else ""
         print(f"{group.label} ({len(group.cards)}{agents_note})")
@@ -374,9 +394,10 @@ def cmd_status(args: argparse.Namespace) -> int:
             routing = _routing_label(c)
             routing = f"  {{{routing}}}" if routing else ""
             mark = "  (human only)" if human_only.matches(c.id, humans) else ""
+            mark += f"  = {c.outcome}" if c.outcome else ""
             print(f"  - {c.id}{worker}{mark}  ({c.file}){routing}{desc}")
 
-    open_cards = [c for g in result.groups if g.color != canvas.APPROVED for c in g.cards]
+    open_cards = [c for g in result.groups if g.color not in canvas.CLOSED for c in g.cards]
     if any(c.tier for c in open_cards):
         counts = {t: sum(c.tier == t for c in open_cards) for t in ("fast", "exec", "reasoning")}
         unclassified = sum(c.tier is None for c in open_cards)

@@ -45,6 +45,8 @@ EVENTS = frozenset({
     "proposed", "proposal_refused", "approved", "done", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done", "yolo_committed", "worker_started", "worker_finished", "oracle_finished", "output_rejected", "yolo_started", "yolo_resumed", "yolo_stopped", "yolo_parked", "yolo_replanned",
     "guide_proposed", "guide_approved", "guide_rejected",
     "plan_proposed", "plan_approved", "plan_rejected",
+    "frozen", "discarded", "reopened", "promoted",
+    "measure_proposed", "measure_approved", "measure_checked", "measure_started", "measure_finished",
     "arranged", "archived", "state_recomputed", "undone",
 })
 
@@ -55,6 +57,10 @@ _STATE_NAMES = {
     canvas.APPROVED: "Approved",
     canvas.DEPENDENCY_CHANGE_REQUEST: "Dependency change request",
     canvas.BACKLOG: "Backlog",
+    canvas.FROZEN: "Frozen",
+    canvas.DISCARDED: "Discarded",
+    canvas.BRANCH_NOT_TAKEN: "Branch not taken",
+    canvas.EXPLORED: "Explored",
 }
 
 
@@ -255,7 +261,7 @@ def _last_known_colors(vault_root: Path) -> dict[str, str]:
         data = json.loads((vault_root / LOG_DIR / COLORS_FILENAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    return {cid: canvas.current_color(c) for cid, c in data.items()} if isinstance(data, dict) else {}
 
 
 def _save_known_colors(vault_root: Path, colors: dict[str, str]) -> None:

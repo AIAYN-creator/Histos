@@ -40,7 +40,7 @@ def test_finished_and_only_once(vault, monkeypatch, sent):
     next_(monkeypatch, vault)
     assert len(sent) == 1
     title, message = sent[0]
-    assert vault.name in title and message.startswith("Finished: every card is approved.") and "0 parked" in message
+    assert vault.name in title and message.startswith("Finished: no card is left to work on.") and "0 parked" in message
 
 
 def test_waiting_for_the_human(vault, monkeypatch, sent):

@@ -404,7 +404,7 @@ def cmd_yolo_status(args: argparse.Namespace) -> int:
         print(f"  reviewer model: {s['reviewer_model']}")
     if s.get(replan.KEY) and s["status"] == yolo.STATUS_RUNNING:
         made = replan.changes(s)
-        print(f"  board changes: {len(made)} of {s[replan.KEY]['max']}")
+        print(f"  explorations added: {len(made)} of {s[replan.KEY]['max']}")
         for change in made:
             print(f"    - {replan.describe(change)}")
     if s.get("repo_card"):
@@ -477,28 +477,15 @@ def cmd_yolo_replan(args: argparse.Namespace) -> int:
     vault_root = _vault_root()
     card_id, who, why = args.id, args.as_identity, args.reason.strip()
     try:
-        if not args.new and (args.title or args.done_when or args.description):
-            raise HistosError("--title, --done-when and --description are for a --new card")
-        if args.depends_on and (args.retire or args.remove):
-            raise HistosError("--depends-on doesn't go with --retire or --remove: one change at a time")
-        if not (args.new or args.retire or args.remove or args.depends_on):
-            raise HistosError("say what changes: --new, --depends-on, --remove or --retire")
         with lock.vault_lock(vault_root, f"yolo replan {card_id}", actor="agent"):
             state = yolo_ops.read_state(vault_root)
-            if args.new:
-                change = replan.add(vault_root, state, card_id, who, why, title=args.title, done_when=args.done_when,
-                                    description=args.description, depends_on=args.depends_on)
-            elif args.retire:
-                change = replan.retire(vault_root, state, card_id, who, why)
-            elif args.remove:
-                change = replan.unlink(vault_root, state, card_id, who, why, args.remove)
-            else:
-                change = replan.link(vault_root, state, card_id, who, why, args.depends_on)
+            change = replan.add(vault_root, state, card_id, who, why, title=args.title, done_when=args.done_when,
+                                description=args.description, depends_on=args.depends_on)
             yolo.save(vault_root, state)
     except HistosError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(f"{replan.describe(change)} (board change {len(replan.changes(state))} of {state[replan.KEY]['max']})")
+    print(f"{replan.describe(change)} (exploration {len(replan.changes(state))} of {state[replan.KEY]['max']})")
     return 0
 
 

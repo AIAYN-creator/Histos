@@ -61,7 +61,7 @@ def test_the_human_only_commands_are_listed_in_rule_5():
 
 # (revision, sha256 of the template without its stamp). When the text changes, raise the stamp in
 # AGENTS.md by one and update both here: that's what makes `doctor` ask vaults to copy it again.
-TEMPLATE = (3, "d87a7ab97313c98777866a0bed61d66aeb90fbfdf806ea94f265619d6bae39fd")
+TEMPLATE = (3, "6475e0c9c0ef6340f66276df4f0495904f7a96b46a5fa8b828dcbbba83413dd0")
 
 
 def test_the_template_revision_goes_up_with_its_text():

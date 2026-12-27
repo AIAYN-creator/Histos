@@ -18,6 +18,8 @@
         "proposed", "proposal_refused", "approved", "done", "rejected", "retry", "edit_accepted", "implementation_started", "implementation_done", "yolo_committed", "worker_started", "worker_finished", "oracle_finished", "output_rejected", "yolo_started", "yolo_resumed", "yolo_stopped", "yolo_parked", "yolo_replanned",
         "guide_proposed", "guide_approved", "guide_rejected",
         "plan_proposed", "plan_approved", "plan_rejected",
+        "frozen", "discarded", "reopened", "promoted",
+        "measure_proposed", "measure_approved", "measure_checked", "measure_started", "measure_finished",
         "arranged", "archived", "state_recomputed", "undone"
       ]
     },
@@ -42,7 +44,8 @@
   },
   "$defs": {
     "state": {
-      "enum": ["Backlog", "In progress", "Blocked", "Proposal pending review", "Dependency change request", "Approved", null]
+      "enum": ["Backlog", "In progress", "Blocked", "Proposal pending review", "Dependency change request", "Approved",
+               "Frozen", "Discarded", "Branch not taken", "Explored", null]
     }
   }
 }

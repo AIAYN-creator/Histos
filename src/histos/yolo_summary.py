@@ -12,7 +12,7 @@ from pathlib import Path
 from . import events, operations, replan, yolo
 
 REASONS = {
-    yolo.BACKLOG_EMPTY: "finished: every card is approved",
+    yolo.BACKLOG_EMPTY: "finished: no card is left to work on",
     yolo.WAITING_FOR_HUMAN: "nothing left for the agents: the rest waits for you",
     "budget": "the budget ran out",
     yolo.DEADLINE: "time limit reached",
@@ -33,7 +33,8 @@ class Summary:
     rejections: int
     left: list[dict]
     usage: dict | None             # tokens, usd, unpriced
-    replanned: tuple = ()          # board changes, with --allow-replan
+    replanned: tuple = ()          # cards added to explore, with --allow-replan
+    measured: tuple = ()           # (card, what came out)
 
 
 def reason_text(state: dict) -> str:
@@ -64,6 +65,8 @@ def build(vault_root: Path, state: dict) -> Summary:
         rejections=sum(1 for e in log if e.get("event") == "rejected"),
         left=list(state.get("left") or []), usage=state.get("usage"),
         replanned=tuple(replan.changes(state)),
+        measured=tuple((e["card"], (e.get("data") or {}).get("outcome") or (e.get("data") or {}).get("problem") or "no answer")
+                       for e in log if e.get("event") == "measure_finished"),
     )
 
 
@@ -114,8 +117,11 @@ def lines(s: Summary) -> list[str]:
     out.append(f"rejections: {s.rejections}")
     out.append(f"parked: {len(s.parked)}")
     out += [f"  - {p['card']}: {p['reason']}" for p in s.parked]
+    if s.measured:
+        out.append(f"measured: {len(s.measured)}")
+        out += [f"  - {card}: {what}" for card, what in s.measured]
     if s.replanned:
-        out.append(f"board changes: {len(s.replanned)}")
+        out.append(f"explorations added: {len(s.replanned)} (they prove nothing until you promote them)")
         out += [f"  - {replan.describe(c)}" for c in s.replanned]
     parked = {p["card"] for p in s.parked}
     rest = [x for x in s.left if x["card"] not in parked]

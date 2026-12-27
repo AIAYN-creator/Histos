@@ -56,11 +56,12 @@ histos yolo wait-start                                  # (yolo without --run) b
                                                         # with --at starts; fails if it's cancelled
 histos yolo park cap1 --as b1 --reason "..."            # (builder) sets your card aside for the human, e.g. it
                                                         # needs PROJECT.md or a protected file
-histos yolo replan cap9 --as o1 --reason "..." --new --title "..." --done-when "..." [--depends-on ID...]
-histos yolo replan cap1 --as o1 --reason "..." --depends-on ID... | --remove ID... | --retire
+histos yolo replan cap9 --as o1 --reason "..." --title "..." --done-when "..." [--depends-on ID...]
                                                         # (orchestrator, only in a session started with
-                                                        # --allow-replan) changes the board without asking;
-                                                        # a retired card moves to retired.canvas
+                                                        # --allow-replan) adds a card that explores: it
+                                                        # proves nothing until the human promotes it
+histos freeze cap1 --reason "..." [--as o1]             # sets a line of the plan aside for the human; the rest
+                                                        # goes on (in a yolo session, only the orchestrator)
 histos yolo status                                      # the session: cards, budget, branch, what's running; once it's over, the last one's summary
 ```
 

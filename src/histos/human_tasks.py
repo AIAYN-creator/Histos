@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import canvas, events, frontmatter, operations, yolo
+from . import branches, canvas, events, frontmatter, operations, yolo
 from .errors import HistosError
 from .lock import locked
 
@@ -36,7 +36,7 @@ def _checked(vault_root: Path, card_id: str, hours: float | None) -> tuple[Task,
     if hours is not None and not (math.isfinite(hours) and hours > 0):
         raise HistosError("--hours takes a number above 0 (leave it out if you don't know)")
     data = operations._load_valid(vault_root)
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     card = canvas.find_card(data, card_id)
     if card is None:
         raise HistosError(f"card '{card_id}' doesn't exist")
@@ -54,6 +54,9 @@ def _checked(vault_root: Path, card_id: str, hours: float | None) -> tuple[Task,
     if not md_path.exists():
         raise HistosError(f"can't find {card['file']}")
     meta, body = frontmatter.read(md_path)
+    if branches.decides_a_branch(data, card_id):
+        raise HistosError(f"the plan branches at '{card_id}', so it needs an outcome: propose what came out and "
+                          "close it with approve --outcome")
     if meta.get(operations.ASSIGNED_KEY) != "human":
         raise HistosError(f"'{card_id}' isn't assigned to you: histos assign {card_id} --by human "
                           "(an agent's card is closed with propose and approve)")
@@ -96,7 +99,7 @@ def done(vault_root: Path, card_id: str, note: str | None = None, hours: float |
     frontmatter.write(md_path, meta, body)
 
     card["color"] = canvas.APPROVED
-    canvas.recompute_blocked(data)
+    branches.recompute(vault_root, data)
     canvas.save(vault_root, data)
     events.emit("done", card=card_id, note=note or None, hours=hours)
     return task

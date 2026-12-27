@@ -6,6 +6,27 @@
   "type": "object",
   "additionalProperties": true,
   "$defs": {
+    "measure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "command", "known", "real", "timeout_sec"],
+      "properties": {
+        "question": { "type": "string", "minLength": 1 },
+        "command": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "known": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["case", "expect"],
+            "properties": { "case": { "type": "string" }, "expect": { "enum": ["yes", "no", "inconclusive"] } }
+          }
+        },
+        "real": { "type": "string", "minLength": 1 },
+        "timeout_sec": { "type": "integer", "minimum": 1 }
+      }
+    },
     "estimate_part": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -51,9 +72,14 @@
     "approved_executor": { "type": "string", "minLength": 1 },
     "approved_by": {
       "type": "string",
-      "pattern": "^(human|agent:[A-Za-z0-9._:-]+)$",
-      "description": "Who approved the card: human, or agent:<reviewer> in a yolo session. Missing on an approved card means human (cards from before v4.0)."
+      "pattern": "^(human|histos|agent:[A-Za-z0-9._:-]+)$",
+      "description": "Who approved the card: human, agent:<reviewer> in a yolo session, or histos for a measurement. Missing on an approved card means human (cards from before v4.0)."
     },
+    "outcome": { "enum": ["yes", "no", "inconclusive"], "description": "What the card answered: a measurement's result, or what the human said with approve --outcome. Its arrows with a condition open by it." },
+    "exploratory": { "type": "boolean", "description": "Added in a yolo session to explore: once approved it's Explored, not Approved." },
+    "promoted": { "type": "string", "description": "When the human let the plan rest on what this card explored." },
+    "measure": { "$ref": "#/$defs/measure", "description": "The measurement the human approved. What counts is its digest in the measure_approved event." },
+    "measure_proposed": { "$ref": "#/$defs/measure", "description": "A measurement waiting for the human." },
     "human_hours": { "type": "number", "exclusiveMinimum": 0, "description": "What a task the human closed with `done` took, if they said (done --hours)." },
     "proposed_by": { "type": "string", "minLength": 1, "description": "The worker that wrote the pending proposal." },
     "yolo_role": { "enum": ["orchestrator", "builder", "reviewer"], "description": "proposed_by's role in the yolo session it proposed in." },

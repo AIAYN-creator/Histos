@@ -1,22 +1,21 @@
-"""yolo start --allow-replan and yolo replan: the orchestrator changes the board, within limits."""
+"""yolo start --allow-replan and yolo replan: the orchestrator adds cards that explore, and nothing else."""
 import json
 
 import pytest
 from conftest import run
 
-from histos import canvas, events, frontmatter, metrics, notify, operations, yolo
+from histos import canvas, events, frontmatter, notify, operations, yolo
+from histos.commands import research as research_cmd
 from histos.commands import yolo as yolo_cmd
 from test_yolo_commands import repo, start  # noqa: F401  (repo is a fixture)
 
 
 @pytest.fixture
 def vault(initialized_vault, monkeypatch):
-    """hip-h (human_only) <- cod-a <- cod-b, and dec-c on its own."""
     monkeypatch.setattr(yolo_cmd, "CONFIRM", lambda v: True)
+    monkeypatch.setattr(research_cmd, "CONFIRM", lambda card, command: True)
     operations.add_config(initialized_vault)
-    config = initialized_vault / "histos.config.yaml"
-    config.write_text(config.read_text(encoding="utf-8") + '\nhuman_only: ["hip-*"]\n', encoding="utf-8")
-    for c, *deps in (("hip-h",), ("cod-a", "hip-h"), ("cod-b", "cod-a"), ("dec-c",)):
+    for c, *deps in (("dec-c",), ("cod-a", "dec-c")):
         extra = ["--depends-on", *deps, "--authorized"] if deps else []
         assert run(monkeypatch, initialized_vault, "add-card", c, "--title", c, *extra) == 0
     return initialized_vault
@@ -24,38 +23,40 @@ def vault(initialized_vault, monkeypatch):
 
 @pytest.fixture
 def session(vault, monkeypatch, repo):  # noqa: F811
-    assert start(monkeypatch, vault, repo, "--allow-replan", "5") == 0
+    assert start(monkeypatch, vault, repo, "--allow-replan", "3") == 0
     return vault
 
 
-def replan(monkeypatch, vault, card, *what, who="o1", reason="the pilot says so"):
-    return run(monkeypatch, vault, "yolo", "replan", card, "--as", who, "--reason", reason, *what)
+def new(monkeypatch, vault, card, *extra, who="o1", reason="the pilot says so"):
+    return run(monkeypatch, vault, "yolo", "replan", card, "--as", who, "--reason", reason, "--title", card,
+               "--done-when", "It holds", *extra)
 
 
-def new(monkeypatch, vault, card, *extra):
-    return replan(monkeypatch, vault, card, "--new", "--title", card, "--done-when", "It holds", *extra)
-
-
-def board(vault):
-    data = canvas.load(vault)
-    return ({c["id"]: c["color"] for c in canvas.cards(data)},
-            {(e["fromNode"], e["toNode"]) for e in canvas.dependency_edges(data)})
+def color(vault, card):
+    return canvas.find_card(canvas.load(vault), card)["color"]
 
 
 def made(vault):
     return yolo.load(vault).state["replan"]["changes"]
 
 
+def close(monkeypatch, vault, card, tmp_path):
+    draft = tmp_path / f"{card}-draft.md"
+    draft.write_text(f"# {card}\n\nWhat I found.\n", encoding="utf-8")
+    assert run(monkeypatch, vault, "assign", card, "--worker", "b1") == 0
+    assert run(monkeypatch, vault, "propose", card, "--file", str(draft)) == 0
+    assert run(monkeypatch, vault, "yolo", "review", card, "--reviewer", "r1", "--approve") == 0
+
+
 def test_refused_without_the_flag(vault, monkeypatch, repo, capsys):  # noqa: F811
     assert new(monkeypatch, vault, "cod-n") == 1  # no session at all
     start(monkeypatch, vault, repo)
-    before = board(vault)
     capsys.readouterr()
     assert new(monkeypatch, vault, "cod-n") == 1
-    assert "--allow-replan" in capsys.readouterr().err and board(vault) == before
+    assert "--allow-replan" in capsys.readouterr().err and canvas.find_card(canvas.load(vault), "cod-n") is None
 
 
-def test_not_with_run_nor_with_no_changes(vault, monkeypatch, repo, capsys):  # noqa: F811
+def test_not_with_run_nor_with_no_cards(vault, monkeypatch, repo, capsys):  # noqa: F811
     assert run(monkeypatch, vault, "yolo", "start", "--repo", str(repo), "--budget-tokens", "10", "--run",
                "--allow-replan") == 1
     assert "without --run" in capsys.readouterr().err
@@ -70,137 +71,109 @@ def test_the_default_limit(vault, monkeypatch, repo):  # noqa: F811
 
 @pytest.mark.parametrize("who", ["b1", "r1", "nobody"])
 def test_only_the_orchestrator(session, monkeypatch, who):
-    before = board(session)
-    assert replan(monkeypatch, session, "dec-c", "--retire", who=who) == 1
-    assert board(session) == before and made(session) == []
+    assert new(monkeypatch, session, "dec-n", who=who) == 1 and made(session) == []
 
 
-def test_not_in_a_stopped_session(session, monkeypatch):
+def test_not_in_a_stopped_session_nor_without_a_reason(session, monkeypatch):
+    assert new(monkeypatch, session, "dec-n", reason="  ") == 1
     run(monkeypatch, session, "yolo", "stop")
-    assert replan(monkeypatch, session, "dec-c", "--retire") == 1
+    assert new(monkeypatch, session, "dec-n") == 1
 
 
-def test_a_reason_is_needed(session, monkeypatch):
-    assert replan(monkeypatch, session, "dec-c", "--retire", reason="  ") == 1
+def test_it_can_only_add(session, monkeypatch):
+    for gone in (["--retire"], ["--remove", "dec-c"]):
+        with pytest.raises(SystemExit):
+            new(monkeypatch, session, "cod-a", *gone)
+    assert new(monkeypatch, session, "dec-c") == 1  # nor touch a card that's there
 
 
-def test_new_card_enters_the_session(session, monkeypatch, capsys):
-    assert new(monkeypatch, session, "dec-n", "--depends-on", "dec-c") == 0
-    colors, edges = board(session)
-    assert colors["dec-n"] == canvas.BLOCKED and ("dec-c", "dec-n") in edges
-    assert replan(monkeypatch, session, "dec-n", "--remove", "dec-c") == 0
-    assert replan(monkeypatch, session, "dec-c", "--retire") == 0
-    capsys.readouterr()
-    run(monkeypatch, session, "yolo", "next", "--as", "b1")
-    assert capsys.readouterr().out.split()[0] == "build"
-    assert [c["action"] for c in made(session)] == ["add", "unlink", "retire"]
-    assert [e["data"]["action"] for e in events.read(session) if e["event"] == "yolo_replanned"] == ["add", "unlink", "retire"]
-
-
-def test_new_card_needs_a_free_id_and_done_when(session, monkeypatch):
-    assert replan(monkeypatch, session, "dec-n", "--new", "--title", "x") == 1
-    assert new(monkeypatch, session, "dec-c") == 1
+def test_new_card_needs_a_free_id_and_real_dependencies(session, monkeypatch):
+    (session / "content" / "dec-old.md").write_text("# archived\n", encoding="utf-8")
+    assert new(monkeypatch, session, "dec-old") == 1
     assert new(monkeypatch, session, "dec-n", "--depends-on", "nope") == 1
-    assert replan(monkeypatch, session, "dec-c", "--retire") == 0
-    assert new(monkeypatch, session, "dec-c") == 1  # a retired card keeps its id, and its .md
-    assert "# dec-c" in (session / "content" / "dec-c.md").read_text(encoding="utf-8")
+    assert new(monkeypatch, session, "dec-n", "--depends-on", "dec-n") == 1
 
 
-def test_link_refuses_a_cycle_and_blocks(session, monkeypatch):
-    assert replan(monkeypatch, session, "cod-a", "--depends-on", "cod-b") == 1
-    assert replan(monkeypatch, session, "dec-c", "--depends-on", "cod-b") == 0
-    assert board(session)[0]["dec-c"] == canvas.BLOCKED
-
-
-def test_retired_cards_are_kept(session, monkeypatch):
-    assert replan(monkeypatch, session, "cod-a", "--retire") == 1  # cod-b depends on it
-    assert replan(monkeypatch, session, "cod-b", "--retire") == 0
-    assert replan(monkeypatch, session, "cod-a", "--retire") == 0
-    colors, edges = board(session)
-    assert set(colors) == {"hip-h", "dec-c"} and edges == set()
-    kept = json.loads((session / "retired.canvas").read_text(encoding="utf-8"))
-    assert [n["id"] for n in kept["nodes"]] == ["cod-b", "cod-a"]
-    meta, _ = frontmatter.read(session / "content" / "cod-a.md")
-    assert "the pilot says so" in meta["status_note"]
+def test_what_it_explores_proves_nothing_until_the_human_promotes_it(session, monkeypatch, tmp_path, capsys):
+    close(monkeypatch, session, "dec-c", tmp_path)
+    assert new(monkeypatch, session, "dec-n", "--depends-on", "dec-c") == 0
+    assert color(session, "dec-n") == canvas.BACKLOG
+    assert canvas.load(session)["edges"][-1]["label"] == "explore"
+    # Not even without its mark in the frontmatter does it come out as part of the plan.
+    path = session / "content" / "dec-n.md"
+    meta, body = frontmatter.read(path)
+    frontmatter.write(path, {k: v for k, v in meta.items() if k != "exploratory"}, body)
+    assert new(monkeypatch, session, "dec-m", "--depends-on", "dec-n") == 0
+    assert run(monkeypatch, session, "link", "cod-a", "--depends-on", "dec-n", "--authorized") == 0
+    close(monkeypatch, session, "dec-n", tmp_path)
+    assert color(session, "dec-n") == canvas.EXPLORED
+    assert color(session, "cod-a") == canvas.BLOCKED   # the plan waits
+    assert color(session, "dec-m") == canvas.BACKLOG   # another exploration goes on
     assert run(monkeypatch, session, "validate") == 0
-    # A report with the archived cards doesn't count them as finished work.
-    assert "cod-a" not in str(metrics.from_vault(session, include_archived=True))
-
-
-def test_human_only_cards_cant_be_retired_nor_skipped(session, monkeypatch, capsys):
-    before = board(session)
-    assert replan(monkeypatch, session, "hip-h", "--retire") == 1
-    assert replan(monkeypatch, session, "cod-a", "--remove", "hip-h") == 1
-    assert replan(monkeypatch, session, "cod-b", "--remove", "cod-a") == 1  # hip-h holds it through cod-a
-    assert "hip-h" in capsys.readouterr().err and board(session) == before
-    assert replan(monkeypatch, session, "cod-b", "--depends-on", "hip-h") == 0
-    assert replan(monkeypatch, session, "cod-b", "--remove", "cod-a") == 0  # still behind it
-
-
-def test_loosening_human_only_halfway_changes_nothing(session, monkeypatch):
-    config = session / "histos.config.yaml"
-    config.write_text(config.read_text(encoding="utf-8").replace('human_only: ["hip-*"]', ""), encoding="utf-8")
-    assert replan(monkeypatch, session, "cod-a", "--remove", "hip-h") == 1
-
-
-def test_once_the_human_approved_the_gate_it_can_go(session, monkeypatch):
-    data = canvas.load(session)
-    canvas.find_card(data, "hip-h")["color"] = canvas.APPROVED
-    canvas.save(session, data)
-    assert replan(monkeypatch, session, "cod-a", "--remove", "hip-h") == 0
-
-
-def test_work_under_way_isnt_touched(session, monkeypatch):
-    run(monkeypatch, session, "assign", "dec-c", "--worker", "b1")
-    for what in (["--retire"], ["--depends-on", "cod-a"]):
-        assert replan(monkeypatch, session, "dec-c", *what) == 1
-    run(monkeypatch, session, "yolo", "park", "dec-c", "--as", "b1", "--reason", "needs the human")
-    assert replan(monkeypatch, session, "dec-c", "--retire") == 1  # set aside for the human
+    assert run(monkeypatch, session, "promote", "dec-n") == 0
+    assert color(session, "dec-n") == canvas.APPROVED and color(session, "cod-a") == canvas.BACKLOG
+    assert run(monkeypatch, session, "promote", "dec-n") == 1
 
 
 def test_the_limit(session, monkeypatch, capsys):
-    for n in range(5):
+    for n in range(3):
         assert new(monkeypatch, session, f"dec-{n}") == 0
     capsys.readouterr()
-    assert new(monkeypatch, session, "dec-5") == 1
-    assert "5 board changes" in capsys.readouterr().err
+    assert new(monkeypatch, session, "dec-3") == 1
+    assert "added its 3 cards" in capsys.readouterr().err
     run(monkeypatch, session, "yolo", "stop")
-    assert run(monkeypatch, session, "yolo", "resume", "--allow-replan", "6") == 0
-    assert new(monkeypatch, session, "dec-5") == 0 and len(made(session)) == 6
-    assert new(monkeypatch, session, "dec-6") == 1
+    assert run(monkeypatch, session, "yolo", "resume", "--allow-replan", "4") == 0
+    assert new(monkeypatch, session, "dec-3") == 0 and len(made(session)) == 4
 
 
-def test_one_change_at_a_time(session, monkeypatch):
-    for what in ([], ["--retire", "--depends-on", "cod-a"], ["--retire", "--title", "x"]):
-        assert replan(monkeypatch, session, "dec-c", *what) == 1
-    assert made(session) == []
-
-
-def test_the_human_sees_every_change(session, monkeypatch, capsys):
-    monkeypatch.chdir(session)
-    with_setback = {"v": 1, "ts": "2099-01-01T00:00:00.000Z", "event": "rejected", "card": "dec-c", "actor": "agent",
-                    "worker": "b1", "data": {"rejected_by": "agent:r1"}}
-    with open(events.log_path(session), "a", encoding="utf-8") as f:
-        f.write(json.dumps(with_setback) + "\n")
-    assert replan(monkeypatch, session, "dec-c", "--retire") == 0
+def test_the_human_sees_every_card(session, monkeypatch, capsys):
+    new(monkeypatch, session, "dec-n", "--depends-on", "dec-c")
+    assert yolo.validate_state(yolo.load(session).state) == []
     capsys.readouterr()
     run(monkeypatch, session, "yolo", "status")
     out = capsys.readouterr().out
-    assert "board changes: 1 of 5" in out and "after 1 rejected or failed attempts" in out and "the pilot says so" in out
+    assert "explorations added: 1 of 3" in out and "the pilot says so" in out
     sent = []
     monkeypatch.setattr(notify, "notify", lambda title, message, **kw: sent.append(message))
     run(monkeypatch, session, "yolo", "stop", "--finish")
-    assert "1 board changes" in sent[0]
+    assert "1 explorations added" in sent[0]
     capsys.readouterr()
     run(monkeypatch, session, "yolo", "status")
-    assert "retired dec-c" in capsys.readouterr().out
+    assert "added dec-n (after dec-c)" in capsys.readouterr().out
+    assert run(monkeypatch, session, "undo") == 1
 
 
-def test_undo_leaves_it_alone(session, monkeypatch):
-    replan(monkeypatch, session, "dec-c", "--retire")
-    assert run(monkeypatch, session, "undo") == 1 and "dec-c" not in board(session)[0]
+def test_freezing_sets_a_line_aside_and_the_rest_goes_on(session, monkeypatch, capsys):
+    assert run(monkeypatch, session, "freeze", "dec-c", "--reason", "no sense", "--as", "b1") == 1
+    assert run(monkeypatch, session, "freeze", "dec-c", "--reason", " ", "--as", "o1") == 1
+    new(monkeypatch, session, "dec-n")
+    assert run(monkeypatch, session, "freeze", "dec-c", "--reason", "no sense", "--as", "o1") == 0
+    assert color(session, "dec-c") == canvas.FROZEN and color(session, "cod-a") == canvas.BLOCKED
+    capsys.readouterr()
+    run(monkeypatch, session, "yolo", "next", "--as", "b1")
+    assert capsys.readouterr().out.strip() == "build dec-n"
+    run(monkeypatch, session, "freeze", "dec-n", "--reason", "neither", "--as", "o1")
+    capsys.readouterr()
+    run(monkeypatch, session, "yolo", "next", "--as", "b1")
+    got = capsys.readouterr()
+    assert got.out.strip() == "stop waiting_for_human" and "frozen: no sense" in got.err
 
 
-def test_the_state_stays_valid(session, monkeypatch):
-    new(monkeypatch, session, "dec-n", "--depends-on", "dec-c")
-    assert yolo.validate_state(yolo.load(session).state) == []
+def test_the_human_discards_and_reopens(vault, monkeypatch, capsys):
+    assert run(monkeypatch, vault, "discard", "dec-c", "--reason", "refuted") == 0
+    assert "cod-a" in capsys.readouterr().out
+    assert color(vault, "dec-c") == canvas.DISCARDED and color(vault, "cod-a") == canvas.BRANCH_NOT_TAKEN
+    assert run(monkeypatch, vault, "validate") == 0
+    assert run(monkeypatch, vault, "undo") == 1
+    assert run(monkeypatch, vault, "reopen", "dec-c", "--reason", "new data") == 0
+    assert color(vault, "dec-c") == canvas.BACKLOG and color(vault, "cod-a") == canvas.BLOCKED
+    assert [e["event"] for e in events.read(vault)][-2:] == ["discarded", "reopened"]
+    json.dumps(events.read(vault))
+
+
+@pytest.mark.parametrize("command", ["discard", "reopen", "promote"])
+def test_what_only_the_human_does_needs_a_terminal(initialized_vault, monkeypatch, command, capsys):
+    run(monkeypatch, initialized_vault, "add-card", "hip-h", "--title", "h")
+    extra = [] if command == "promote" else ["--reason", "x"]
+    assert run(monkeypatch, initialized_vault, command, "hip-h", *extra) == 1  # pytest's stdin isn't a TTY
+    assert "terminal" in capsys.readouterr().err and color(initialized_vault, "hip-h") == canvas.BACKLOG

@@ -58,7 +58,7 @@ def to_park(vault_root: Path, state: dict, data: dict) -> list[tuple[str, str]]:
         if card is None or card_id in parked:
             continue
         if card["color"] == canvas.PENDING_REVIEW:
-            if human_only.matches(card_id, humans):
+            if human_only.decides(data, card_id, humans):
                 out.append((card_id, human_only.KEY))
                 continue
             # No valid review in 3 tries (failed runs or invalid verdicts since the proposal): the
@@ -118,7 +118,7 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
     # A human_only card is built like any other, but its proposal is never handed out for review.
     humans = human_only.patterns(vault_root, state)
     parked |= {c["id"] for c in canvas.cards(data)
-               if c["color"] == canvas.PENDING_REVIEW and human_only.matches(c["id"], humans)}
+               if c["color"] == canvas.PENDING_REVIEW and human_only.decides(data, c["id"], humans)}
     order = _ordered(vault_root, data)
     color = {c["id"]: c["color"] for c in canvas.cards(data)}
 
@@ -162,7 +162,7 @@ def decide(vault_root: Path, state: dict, data: dict | None = None, *, as_identi
         return Action(WAIT) if under_way else Action(STOP, reason=closing)
     if as_identity and _any_backlog(color, parked):
         return Action(WAIT)
-    done = all(c == canvas.APPROVED for c in color.values())
+    done = all(c in canvas.CLOSED for c in color.values())
     return Action(STOP, reason=yolo.BACKLOG_EMPTY if done else yolo.WAITING_FOR_HUMAN)
 
 
@@ -183,7 +183,7 @@ def waiting_merge(data: dict, state: dict) -> dict[str, str]:
             for cid, deps in needs.items() if (missing := [d for d in deps if d in unmerged])}
 
 
-def left(data: dict, state: dict) -> list[dict]:
+def left(data: dict, state: dict, vault_root: Path | None = None) -> list[dict]:
     """The cards not approved yet and what each one waits for, parked ones first: they're usually
     what holds the rest."""
     parked = {p["card"]: p["reason"] for p in state.get("parked") or []}
@@ -194,7 +194,7 @@ def left(data: dict, state: dict) -> list[dict]:
         merges = {}  # a session can always stop, even if its repository is gone
     out = []
     for card_id, card in by_id.items():
-        if card["color"] == canvas.APPROVED:
+        if card["color"] in canvas.CLOSED:
             continue
         if card_id in parked:
             why = f"parked: {parked[card_id]}"
@@ -202,12 +202,19 @@ def left(data: dict, state: dict) -> list[dict]:
             needs = [e["fromNode"] for e in canvas.incoming_edges(data, card_id)
                      if by_id.get(e["fromNode"], card)["color"] != canvas.APPROVED]
             why = "blocked by " + ", ".join(needs)
+        elif card["color"] == canvas.FROZEN:
+            why = _note(vault_root, card) or "frozen"
         elif card_id in merges:
             why = f"waits for you to merge {merges[card_id]} into {state['branch']}"
         else:
             why = operations.STATE_NAMES[card["color"]].lower()
         out.append({"card": card_id, "why": why})
     return sorted(out, key=lambda x: x["card"] not in parked)
+
+
+def _note(vault_root: Path | None, card: dict) -> str | None:
+    path = canvas.card_file_path(vault_root, card) if vault_root is not None else None
+    return frontmatter.read(path)[0].get("status_note") if path is not None and path.exists() else None
 
 
 def _any_backlog(color: dict, parked: set[str]) -> bool:

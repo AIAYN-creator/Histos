@@ -55,8 +55,9 @@ def render_card(vault_root: Path, card: dict, label: str, with_feedback: bool = 
     if with_feedback and meta.get("status_note"):
         label = "Note" if frontmatter.is_parked_note(meta) else "Feedback on a rejected proposal"
         parts.append(f"{label}: {meta['status_note']}")
-    if card["color"] == canvas.APPROVED and body.strip():
-        parts.append(f"Approved content:\n{body.strip()}")
+    if card["color"] in (canvas.APPROVED, canvas.EXPLORED) and body.strip():
+        what = "Approved content" if card["color"] == canvas.APPROVED else "What was explored (it proves nothing yet)"
+        parts.append(f"{what}:\n{body.strip()}")
     for src in meta.get("sources") or []:
         src_path = Path(src).expanduser()
         if not src_path.exists():

@@ -1,6 +1,6 @@
 import copy
 
-from histos import canvas, validation
+from histos import branches, canvas, validation
 
 
 def _card(id_, color):
@@ -59,7 +59,7 @@ def test_recompute_blocked_marks_bloqueada_when_dep_not_approved():
         "nodes": [_card("a", canvas.IN_PROGRESS), _card("b", canvas.BACKLOG)],
         "edges": [{"id": "e1", "fromNode": "a", "toNode": "b"}],
     }
-    assert canvas.recompute_blocked(data) is True
+    assert branches.derive(data) is True
     assert canvas.find_card(data, "b")["color"] == canvas.BLOCKED
 
 
@@ -68,7 +68,7 @@ def test_recompute_blocked_unblocks_when_dep_approved():
         "nodes": [_card("a", canvas.APPROVED), _card("b", canvas.BLOCKED)],
         "edges": [{"id": "e1", "fromNode": "a", "toNode": "b"}],
     }
-    assert canvas.recompute_blocked(data) is True
+    assert branches.derive(data) is True
     assert canvas.find_card(data, "b")["color"] == canvas.BACKLOG
 
 
@@ -79,7 +79,7 @@ def test_recompute_blocked_demotes_en_progreso_when_dep_not_approved():
         "nodes": [_card("a", canvas.BACKLOG), _card("b", canvas.IN_PROGRESS)],
         "edges": [{"id": "e1", "fromNode": "a", "toNode": "b"}],
     }
-    assert canvas.recompute_blocked(data) is True
+    assert branches.derive(data) is True
     assert canvas.find_card(data, "b")["color"] == canvas.BLOCKED
 
 
@@ -88,7 +88,7 @@ def test_recompute_blocked_leaves_en_progreso_alone_when_deps_satisfied():
         "nodes": [_card("a", canvas.APPROVED), _card("b", canvas.IN_PROGRESS)],
         "edges": [{"id": "e1", "fromNode": "a", "toNode": "b"}],
     }
-    assert canvas.recompute_blocked(data) is False
+    assert branches.derive(data) is False
     assert canvas.find_card(data, "b")["color"] == canvas.IN_PROGRESS
 
 
@@ -100,7 +100,7 @@ def test_recompute_blocked_does_not_auto_restore_en_progreso():
         "edges": [{"id": "e1", "fromNode": "a", "toNode": "b"}],
     }
     canvas.find_card(data, "a")["color"] = canvas.APPROVED
-    assert canvas.recompute_blocked(data) is True
+    assert branches.derive(data) is True
     assert canvas.find_card(data, "b")["color"] == canvas.BACKLOG
 
 
@@ -116,7 +116,7 @@ def test_recompute_blocked_does_not_touch_review_or_approved_states():
             {"id": "e2", "fromNode": "a", "toNode": "c"},
         ],
     }
-    assert canvas.recompute_blocked(data) is False
+    assert branches.derive(data) is False
     assert canvas.find_card(data, "b")["color"] == canvas.PENDING_REVIEW
     assert canvas.find_card(data, "c")["color"] == canvas.APPROVED
 

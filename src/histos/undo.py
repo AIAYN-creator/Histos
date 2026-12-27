@@ -62,6 +62,15 @@ HARD_BLOCKED_EVENTS = frozenset({
     "undone",
     "retry",
     "yolo_replanned",
+    "frozen",
+    "discarded",
+    "reopened",
+    "promoted",
+    "measure_proposed",
+    "measure_approved",
+    "measure_checked",
+    "measure_started",
+    "measure_finished",
 })
 
 _DECISION_EVENTS = frozenset({

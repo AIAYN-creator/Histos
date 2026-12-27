@@ -276,7 +276,7 @@ def compute(
 ) -> ProjectMetrics:
     all_cards = canvas.cards(data)
     approved = [c for c in all_cards if c.get("color") == canvas.APPROVED]
-    open_cards = [c for c in all_cards if c.get("color") != canvas.APPROVED]
+    open_cards = [c for c in all_cards if c.get("color") not in canvas.CLOSED]
     total_approved = len(approved)
     by_the_human = {t.card for t in human_tasks or []}  # their own section: they have no tier, model or evals
     approved = [c for c in approved if c["id"] not in by_the_human]
@@ -409,7 +409,7 @@ def _merge_archived_canvas(vault_root: Path, data: dict) -> dict:
     seen_nodes = {n.get("id") for n in nodes}
     seen_edges = {e.get("id") for e in edges}
     for path in sorted(vault_root.glob("*.canvas")):
-        if path.name in (canvas.CANVAS_FILENAME, canvas.RETIRED_FILENAME):
+        if path.name == canvas.CANVAS_FILENAME:
             continue
         try:
             extra = json.loads(path.read_text(encoding="utf-8"))

@@ -64,7 +64,8 @@ def test_get_status_groups_cards_by_state_in_order(initialized_vault):
     result = operations.get_status(initialized_vault)
     assert [g.label for g in result.groups] == [
         "Backlog", "Blocked", "In progress",
-        "Proposal pending review", "Dependency change request", "Approved",
+        "Proposal pending review", "Dependency change request", "Frozen", "Explored", "Approved",
+        "Branch not taken", "Discarded",
     ]
 
     backlog = next(g for g in result.groups if g.color == canvas.BACKLOG)

@@ -5,7 +5,7 @@ import pytest
 
 webview = pytest.importorskip("webview")
 
-from histos import canvas, events, frontmatter, guides, operations, pauses, plans  # noqa: E402
+from histos import canvas, events, frontmatter, guides, lock, operations, pauses, plans  # noqa: E402
 from histos.gui import app  # noqa: E402
 
 
@@ -110,7 +110,8 @@ def test_get_status_returns_all_groups_in_order(tmp_path):
     labels = [g["label"] for g in result["data"]["groups"]]
     assert labels == [
         "Backlog", "Blocked", "In progress",
-        "Proposal pending review", "Dependency change request", "Approved",
+        "Proposal pending review", "Dependency change request", "Frozen", "Explored", "Approved",
+        "Branch not taken", "Discarded",
     ]
     pending = next(g for g in result["data"]["groups"] if g["color"] == canvas.PENDING_REVIEW)
     assert [c["id"] for c in pending["cards"]] == ["cap1"]
@@ -168,11 +169,27 @@ def test_approve_success_and_error_shape(tmp_path):
     operations.init_vault(tmp_path)
     _add_pending_card(tmp_path, "cap1")
 
-    assert app.Api().approve(str(tmp_path), "cap1") == {"ok": True, "data": {"card_id": "cap1"}}
+    assert app.Api().approve(str(tmp_path), "cap1") == {"ok": True, "data": {"card_id": "cap1", "explored": False}}
 
     bad = app.Api().approve(str(tmp_path), "cap1")  # already approved, no longer pending
     assert bad["ok"] is False
     assert "error" in bad
+
+
+def test_approving_a_card_where_the_plan_branches_takes_its_outcome(tmp_path):
+    operations.init_vault(tmp_path)
+    _add_pending_card(tmp_path, "cap1")
+    with lock.vault_lock(tmp_path, "test"):
+        data = canvas.load(tmp_path)
+        operations.create_card(tmp_path, data, "cap2", "cap2", depends_on=["cap1"], label="if yes")
+        canvas.save(tmp_path, data)
+    api = app.Api()
+    cards = {c["id"]: c for g in api.get_status(str(tmp_path))["data"]["groups"] for c in g["cards"]}
+    assert cards["cap1"]["decides_branch"] is True and cards["cap2"]["decides_branch"] is False
+    assert api.approve(str(tmp_path), "cap1")["ok"] is False
+    assert api.approve(str(tmp_path), "cap1", "no")["ok"] is True
+    groups = {g["label"]: [c["id"] for c in g["cards"]] for g in api.get_status(str(tmp_path))["data"]["groups"]}
+    assert groups["Branch not taken"] == ["cap2"]
 
 
 def test_reject_success_and_error_shape(tmp_path):

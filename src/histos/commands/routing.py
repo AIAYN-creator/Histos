@@ -27,7 +27,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
         return 1
 
     if args.all:
-        targets = [c for c in canvas.cards(data) if c["color"] != canvas.APPROVED]
+        targets = [c for c in canvas.cards(data) if c["color"] not in canvas.CLOSED]
     else:
         targets = []
         for card_id in args.ids:
@@ -43,7 +43,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
     counts = {name: 0 for name in tiers.PRECEDENCE}
     defaults = 0
     if not args.dry_run:
-        open_paths = [canvas.card_file_path(vault_root, c) for c in canvas.cards(data) if c["color"] != canvas.APPROVED]
+        open_paths = [canvas.card_file_path(vault_root, c) for c in canvas.cards(data) if c["color"] not in canvas.CLOSED]
         undo.stage(vault_root, [canvas.vault_canvas_path(vault_root), *open_paths])
     for card in targets:
         result = tiers.classify(cfg, heuristics.gather(vault_root, data, card))

@@ -54,7 +54,7 @@ def _diff(vault_root: Path) -> int:
         return 0
     print(f"Plan: {len(plan.cards)} cards\n\n{plan.summary}\n")
     rows = [("id", "title", "depends on", "done when")]
-    rows += [(c.id, c.title, ", ".join(c.depends_on) or "-", c.done_when) for c in plan.cards]
+    rows += [(c.id, c.title, ", ".join(c.shown_dependencies()) or "-", c.done_when) for c in plan.cards]
     widths = [max(len(r[i]) for r in rows) for i in range(3)]
     for n, row in enumerate(rows):
         print("  ".join(cell.ljust(widths[i]) if i < 3 else cell for i, cell in enumerate(row)).rstrip())

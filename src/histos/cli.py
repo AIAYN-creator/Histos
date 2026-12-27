@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, context, mirror, replan
+from . import __version__, canvas, context, mirror, replan
 from .commands._shared import _permission_path  # noqa: F401  (tests and the docs refer to it here)
 from .commands.board import (
     cmd_add_card,
@@ -36,6 +36,7 @@ from .commands.plans import cmd_plan
 from .commands.yolo import cmd_yolo
 from .commands.prices import cmd_prices
 from .commands.routing import cmd_classify, cmd_context, cmd_guide, cmd_implement, cmd_model
+from .commands.research import cmd_discard, cmd_freeze, cmd_promote, cmd_reopen
 from .commands.tasks import cmd_done
 
 
@@ -57,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--description", default=None, help="one line, goes into the frontmatter and the initial body")
     p.add_argument("--done-when", default=None, help="one line: a checkable criterion for when the card is done")
     p.add_argument("--depends-on", nargs="+", default=[], metavar="ID")
+    p.add_argument("--if", dest="condition", nargs="+", choices=canvas.OUTCOMES, default=None,
+                   help="the card only goes ahead if that's what its dependency answers")
     p.add_argument(
         "--authorized", action="store_true",
         help="confirms a human authorized touching the dependency graph",
@@ -66,6 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("link", help="adds (or with --remove takes away) dependencies of an existing card")
     p.add_argument("id")
     p.add_argument("--depends-on", nargs="+", default=None, metavar="ID")
+    p.add_argument("--if", dest="condition", nargs="+", choices=canvas.OUTCOMES, default=None,
+                   help="with --depends-on: the arrow only opens if that's what the dependency answers")
     p.add_argument("--remove", nargs="+", default=None, metavar="ID",
                    help="dependencies to take away (not on an Approved card, unless the dependency isn't Approved)")
     p.add_argument(
@@ -148,7 +153,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("approve", help="applies the pending proposal to the real .md")
     p.add_argument("id")
+    p.add_argument("--outcome", choices=canvas.OUTCOMES, default=None,
+                   help="what came out, for a card where the plan branches")
     p.set_defaults(func=cmd_approve)
+
+    p = sub.add_parser("freeze", help="sets a line of the plan aside for the human; the rest goes on")
+    p.add_argument("id")
+    p.add_argument("--reason", required=True)
+    p.add_argument("--as", dest="as_identity", default=None, metavar="ID", help="in a yolo session: the orchestrator's identity")
+    p.set_defaults(func=cmd_freeze)
+
+    p = sub.add_parser("discard", help="(human, needs a terminal) declares a hypothesis or a line of the plan dead")
+    p.add_argument("id")
+    p.add_argument("--reason", required=True)
+    p.set_defaults(func=cmd_discard)
+
+    p = sub.add_parser("reopen", help="(human, needs a terminal) a frozen or discarded card goes on")
+    p.add_argument("id")
+    p.add_argument("--reason", required=True)
+    p.set_defaults(func=cmd_reopen)
+
+    p = sub.add_parser("promote", help="(human, needs a terminal) lets the plan rest on what a card explored")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_promote)
 
     p = sub.add_parser(
         "done",
@@ -329,8 +356,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--builder", action="append", default=[], metavar="ID", help="without --run: a builder identity; repeatable")
     g.add_argument("--reviewer", action="append", default=[], metavar="ID", help="without --run: a reviewer identity; repeatable")
     g.add_argument("--allow-replan", type=int, nargs="?", const=replan.DEFAULT_MAX, default=None, metavar="N",
-                   help="without --run: the orchestrator may add, relink and retire cards, up to N changes "
-                        f"(default {replan.DEFAULT_MAX}); you see them all in 'yolo status'")
+                   help="without --run: the orchestrator may add up to N cards that explore, and prove nothing until "
+                        f"you promote them (default {replan.DEFAULT_MAX})")
 
     g = yolo_sub.add_parser("stop", help="(human) stop the yolo session; it can be resumed")
     g.add_argument("--finish", action="store_true", help="close it for good (kept as .histos/yolo-<id>.json)")
@@ -349,18 +376,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = yolo_sub.add_parser(
         "replan",
-        help="(orchestrator, only with --allow-replan) add a card, change its dependencies or retire it, with a reason",
+        help="(orchestrator, only with --allow-replan) add a card that explores what nobody foresaw",
     )
     g.add_argument("id")
     g.add_argument("--as", dest="as_identity", required=True, metavar="ID", help="your orchestrator identity")
     g.add_argument("--reason", required=True, help="what changed in the project; the human reads it")
-    what = g.add_mutually_exclusive_group()
-    what.add_argument("--new", action="store_true", help="create the card (needs --title and --done-when)")
-    what.add_argument("--retire", action="store_true", help="take it off the board, into retired.canvas")
-    what.add_argument("--remove", nargs="+", metavar="ID", help="dependencies to take away")
-    g.add_argument("--depends-on", nargs="+", metavar="ID", help="dependencies to add, or those of a new card")
-    g.add_argument("--title", default=None)
-    g.add_argument("--done-when", default=None)
+    g.add_argument("--depends-on", nargs="+", metavar="ID", help="what it starts from")
+    g.add_argument("--title", required=True)
+    g.add_argument("--done-when", required=True)
     g.add_argument("--description", default=None)
 
     g = yolo_sub.add_parser("resume", help="(human, needs a terminal) pick a stopped or cut session up again")
@@ -368,7 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--budget-usd", type=float, default=None, help="raise the USD budget")
     g.add_argument("--reviewer-model", type=str.strip, default=None, metavar="MODEL", help="change the model that reviews")
     g.add_argument("--allow-replan", type=int, default=None, metavar="N",
-                   help="a new total of board changes for the session, those already made included")
+                   help="a new total of cards to add in the session, those already added included")
     limit = g.add_mutually_exclusive_group()
     limit.add_argument("--until", default=None, metavar="HH:MM", help="a new time limit")
     limit.add_argument("--no-until", action="store_true", help="go on without a time limit")
